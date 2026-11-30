@@ -89,8 +89,16 @@ RISCV_CORES: tuple[CoreSpec, ...] = _specs(
 # x86 cores. Canonical id matches the uops.info short code used as the
 # arch_details dict key in InstructionRecord. Aliases cover common LLVM
 # -march names, vendor marketing names, and uops.info short codes.
-# Note: uops.info has no "SPR" row; Sapphire Rapids aliases map to EMR
-# (Emerald Rapids) which uses the same Golden Cove P-core microarchitecture.
+# Fallback families have no own data (uops.info has no "SPR" row; EMR uses
+# the same Golden Cove P-core). One declaration feeds both the alias index
+# (EMR row below) and the annotate fallback note (issue #76).
+FALLBACKS: dict[str, tuple[tuple[str, ...], str]] = {
+    # Canonical id -> (casefolded borrowing aliases, note suffix).
+    "EMR": (
+        ("spr", "sapphire-rapids", "sapphirerapids"),
+        "same Golden Cove core",
+    ),
+}
 # Raptor Lake, Lunar Lake, Granite Rapids and Sierra Forest have no
 # uops.info rows in the vendored instructions.xml, so they carry no
 # uops.info aliases.
@@ -100,7 +108,7 @@ X86_CORES: tuple[CoreSpec, ...] = _specs(
         (
             "EMR",
             "sapphirerapids",
-            "SPR emerald-rapids emeraldrapids sapphire-rapids sapphirerapids",
+            " ".join(FALLBACKS["EMR"][0] + ("emerald-rapids", "emeraldrapids")),
         ),
         ("SKX", "skylake-avx512", "skx skylake-avx512 skylake-x"),
         ("CLX", "cascadelake", "cascade-lake cascadelake clx"),
@@ -156,12 +164,23 @@ for _core in CANONICAL_CORES:
     _ALIAS_INDEX[_core.canonical_id.casefold()] = _core
 
 
+def core_for(name: str) -> CoreSpec | None:
+    """Return the CoreSpec for *name* (canonical id or alias) or ``None``."""
+    return _ALIAS_INDEX.get(name.casefold()) if name else None
+
+
 def canonical_core_id(name: str) -> str | None:
     """Return the canonical id for *name* or ``None`` if unknown."""
-    if not name:
-        return None
-    core = _ALIAS_INDEX.get(name.casefold())
+    core = core_for(name)
     return core.canonical_id if core is not None else None
+
+
+def fallback_reason(requested: str) -> str | None:
+    """Note suffix when *requested* borrows another core's rows, else ``None``."""
+    for aliases, reason in FALLBACKS.values():
+        if requested.casefold() in aliases:
+            return reason
+    return None
 
 
 def core_architecture(canonical_id: str) -> str | None:

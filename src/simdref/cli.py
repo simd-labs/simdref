@@ -1296,20 +1296,19 @@ def annotate(
     ensure_runtime()
 
     if arch is not None:
-        from simdref.perf_sources.cores import canonical_core_id
+        from simdref.perf_sources.cores import core_for, fallback_reason
 
-        canonical = canonical_core_id(arch)
-        if canonical is None:
+        core = core_for(arch)
+        if core is None:
             _print_unknown_arch(
                 arch,
                 bold=True,
                 note="x86 (Skylake/Sapphire Rapids/Zen) perf ingest is tracked as a separate issue.",
             )
             raise typer.Exit(code=1)
-        arch = canonical
-        from simdref.perf_sources.cores import core_architecture
-
-        family = core_architecture(arch) or ""
+        requested = arch
+        arch = core.canonical_id
+        family = core.architecture
         family = {"aarch64": "arm"}.get(family, family)
         with open_db(SQLITE_PATH) as conn:
             rows = conn.execute(
@@ -1323,6 +1322,12 @@ def annotate(
                 f"[bold yellow]warning:[/bold yellow] no timing data for {arch} in this catalog",
                 style="yellow",
             )
+        else:
+            reason = fallback_reason(requested)
+            if reason:
+                err_console.print(
+                    f"note: {requested} has no own data; rows use {arch} timings where available ({reason})"
+                )
 
     input_is_stdin = str(input_path) == "-"
     if input_is_stdin:
