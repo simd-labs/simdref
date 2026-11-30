@@ -188,6 +188,21 @@ def _x86_vector(name: str) -> bool:
     )
 
 
+def _x87_reg(name: str, prefixed: bool) -> bool:
+    """Spellings that unambiguously name an x87 stack register.
+
+    The %-prefixed %st, %st0-%st7, %st(0)-%st(7) are registers in every
+    document. The parenthesized st(0)-st(7) is the Intel register spelling
+    (a label reference takes no (disp) form there). A bare st or st0-st7
+    names a possible branch target and does not vote (issue #76 review).
+    """
+    if name.startswith("st(") and name.endswith(")") and len(name) == 5:
+        return name[3] in "01234567"
+    return prefixed and (
+        name == "st" or (len(name) == 3 and name[:2] == "st" and name[2] in "01234567")
+    )
+
+
 def _arrangement_tail(tail: str) -> tuple[str | None, str]:
     """The element letter and lane index of an arrangement tail.
 
@@ -553,6 +568,10 @@ def _classify_line(
         elif _x86_vector(name):
             strong.add("x86")
         elif prefixed and reg:
+            strong.add("x86")
+        elif (prefixed or intel) and _x87_reg(name, prefixed):
+            # An x87 stack register exists only in x86; %st(0) otherwise reads
+            # as a memory symbol and the line stays undecided (issue #76).
             strong.add("x86")
         elif (bare := brace_members(op)) and (
             _is_arrangement(first_member(bare)) or bare.strip().casefold().startswith("za")
