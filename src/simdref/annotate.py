@@ -9,6 +9,7 @@ simdref catalog.
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 import statistics
 import string
@@ -31,6 +32,7 @@ from simdref.catkey import (
 )
 from simdref.lsp import NO_CATALOG_ROW, _classify_line, _document_arch, identity_keys
 from simdref.models import InstructionRecord
+from simdref.perf_sources import cores, merge
 from simdref.regtable import REG_TABLE, reg_rows
 from simdref.storage import load_instruction_from_db, load_instructions_by_mnemonic_from_db
 
@@ -1533,6 +1535,66 @@ class AnnotateOptions:
     track_positions: bool = False
 
 
+# A generated suffix is only what the renderer itself emits: one of the
+# fixed markers, or a perf row "<summary> | lat=<n>c cpi=<n>[ uops=<n>]
+# <tag>". A looser shape test deletes foreign comments (round-2 review).
+# The tag alternatives below are exactly what the renderer writes:
+# "[no data]" (1507), "[missing:<arch>]" / "[<arch>, <kind>]"
+# (arch_perf_tag 1338-1339) and "[<agg> of <n> archs, <kind>]" (1509-1511).
+# <arch> is a core-table name (cores.py), <kind> is slot_kind_label's
+# measured|modeled|mixed with its optional "(owner <src>, <field> from
+# <src>, ...)" donor suffix (merge.py:159-173), <agg> is one of the four
+# CLI choices (cli.py:1269). A foreign [tag] with valid numbers stays
+# (round-5 review).
+_MARKER_GRAMMAR = re.compile(r"\?\?|\S+: no measured row|Instruction prefix \([^()]*\)\.")
+_ARCH_IDS = "|".join(
+    sorted({re.escape(alias) for core in cores.CANONICAL_CORES for alias in core.aliases})
+)
+_SRCS = "|".join(sorted(re.escape(s) for s in merge.SOURCE_PRIORITY))
+_FIELD_LABELS = "|".join(re.escape(f) for f in merge._FIELD_LABELS.values())
+_KIND = (
+    rf"(?:measured|modeled|mixed)(?: \(owner (?:{_SRCS}), (?:{_FIELD_LABELS}) from (?:{_SRCS})"
+    rf"(?:, (?:{_FIELD_LABELS}) from (?:{_SRCS}))*\))?"
+)
+_TAG = (
+    rf"(?:\[no data\]|\[missing:(?:{_ARCH_IDS})\]"
+    rf"|\[(?:{_ARCH_IDS}), {_KIND}\]"
+    rf"|\[(?:avg|median|best|worst) of [0-9]+ archs, {_KIND}\])"
+)
+_ROW_GRAMMAR = re.compile(
+    rf"(?:.* \| )?lat=(?:-?[0-9]+\.[0-9]{{1,2}}(?:--?[0-9]+\.[0-9]{{1,2}})?|-)c"
+    rf" cpi=(?:-?[0-9]+\.[0-9]{{1,2}}|-)(?: uops=[0-9]+(?: microcoded)?)? {_TAG}"
+)
+
+
+def _row_shaped(text: str) -> bool:
+    """Whether a comment segment is a generated row, not a foreign comment."""
+    text = text.strip()
+    return bool(_MARKER_GRAMMAR.fullmatch(text) or _ROW_GRAMMAR.fullmatch(text))
+
+
+def _append_row(raw: str, row: str, summary: str = "") -> str:
+    """Keep the foreign trailing comment and put the row after it (issue #76).
+
+    A trailing generated row is replaced, never stacked, so an A-B-A rerun
+    restores the first output byte for byte."""
+    # shortcut: a comment that spells an exact marker, a full row with its
+    # [tag], or the bare record summary reads as generated and is replaced;
+    # upgrade if a report needs such comments kept
+    head, sep, comment = raw.partition("#")
+    if not sep:
+        return f"{raw}   # {row}"
+    segments = comment.split("   # ")
+    while segments:
+        tail = segments[-1].strip()
+        if not (_row_shaped(tail) or (tail and tail in (row, summary))):
+            break
+        segments.pop()
+    if segments:
+        return f"{head}#{'   # '.join(segments)}   # {row}"
+    return f"{head.rstrip()}   # {row}"
+
+
 def _annotate_instruction(
     parsed: AsmLine,
     opts: AnnotateOptions,
@@ -1574,9 +1636,7 @@ def _annotate_instruction(
             prefix_rec["source_line"] = parsed.source_line
         if stats is not None:
             stats["recognized"] = stats.get("recognized", 0) + 1
-        if parsed.trailing_comment:
-            return parsed.raw, prefix_rec
-        return f"{parsed.raw}   # {summary}", prefix_rec
+        return _append_row(parsed.raw, summary), prefix_rec
     if identity_key == NO_CATALOG_ROW:
         # Byte identity identified the form and the catalog has no row for
         # it (issue #49: uops.info carries no AVX reg-reg VMOVAPD/VMOVUPS):
@@ -1596,7 +1656,7 @@ def _annotate_instruction(
             no_row["source_line"] = parsed.source_line
         no_row["line"] = line_number
         no_row["source"] = parsed.raw
-        return f"{parsed.raw}   # {parsed.mnemonic}: no measured row", no_row
+        return _append_row(parsed.raw, f"{parsed.mnemonic}: no measured row"), no_row
     # Byte identity wins over the form pick: the record is what the line
     # assembles to, and an empty row keeps the old pick unchanged. The perf
     # input repeats a few hundred keys over thousands of lines, so the load
@@ -1647,7 +1707,6 @@ def _annotate_instruction(
         if opts.unknown == "drop":
             return parsed.raw, None
         if opts.unknown == "mark":
-            marker = "# ??"
             unknown_rec: dict[str, Any] = {
                 "mnemonic": parsed.mnemonic,
                 "known": False,
@@ -1660,7 +1719,7 @@ def _annotate_instruction(
                 unknown_rec["source_line"] = parsed.source_line
             unknown_rec["line"] = line_number
             unknown_rec["source"] = parsed.raw
-            return f"{parsed.raw}   {marker}", unknown_rec
+            return _append_row(parsed.raw, "??"), unknown_rec
         return parsed.raw, None
 
     if not (opts.performance or opts.docs):
@@ -1738,10 +1797,7 @@ def _annotate_instruction(
         block_line = f"{parsed.indent}# {annotation}"
         return f"{block_line}\n{parsed.raw}", json_record
 
-    # Inline: append after the raw line, respecting any pre-existing comment.
-    if parsed.trailing_comment:
-        return parsed.raw, json_record
-    return f"{parsed.raw}   # {annotation}", json_record
+    return _append_row(parsed.raw, annotation, (record.summary or "").strip()), json_record
 
 
 def annotate_stream(
