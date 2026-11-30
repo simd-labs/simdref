@@ -634,7 +634,9 @@ class _Catalog:
         self.iform_pools: dict[str, list[Row]] = {}
         self.aliasof: dict[str, str] = {}
         self.keyless = False
-        conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+        from simdref.storage import read_only_db_uri
+
+        conn = sqlite3.connect(read_only_db_uri(path), uri=True)
         try:
             columns = {item[1] for item in conn.execute("PRAGMA table_info(instructions_data)")}
             if "enc_mask" not in columns:

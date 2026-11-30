@@ -16,6 +16,7 @@ import sys
 import zlib
 from itertools import islice
 from pathlib import Path
+from urllib.parse import quote
 
 import msgpack
 
@@ -53,29 +54,39 @@ def derive_arm_arch(isa: list[str] | None, metadata: dict[str, str] | None) -> s
 PACKAGE_ROOT = Path(__file__).resolve().parent
 REPO_ROOT = PACKAGE_ROOT.parents[1]
 
+# Dev install: pyproject.toml next to src/simdref/
+_is_dev_install = (REPO_ROOT / "pyproject.toml").exists() and (
+    REPO_ROOT / "src" / "simdref"
+).is_dir()
+
+
+def _platform_data_root() -> Path:
+    """Return the platform data root, independent of SIMDREF_DATA_DIR."""
+    if sys.platform == "win32":
+        return Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData" / "Local"))
+    if sys.platform == "darwin":
+        return Path.home() / "Library" / "Application Support"
+    return Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local" / "share"))
+
 
 def _default_data_dir() -> Path:
     """Return the platform-appropriate data directory for simdref.
 
+    ``SIMDREF_DATA_DIR`` overrides the data directory in every layout.
     Uses repo-relative paths for editable/dev installs, and a
     platform-appropriate user data directory for wheel installs.
     """
-    # Dev install: pyproject.toml next to src/simdref/
-    if (REPO_ROOT / "pyproject.toml").exists() and (REPO_ROOT / "src" / "simdref").is_dir():
+    if os.environ.get("SIMDREF_DATA_DIR"):
+        return Path(os.environ["SIMDREF_DATA_DIR"])
+
+    if _is_dev_install:
         return REPO_ROOT / "data" / "derived"
 
     # Installed: use platform-appropriate data dir
-    if sys.platform == "win32":
-        base = Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData" / "Local"))
-    elif sys.platform == "darwin":
-        base = Path.home() / "Library" / "Application Support"
-    else:
-        base = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local" / "share"))
-    return base / "simdref"
+    return _platform_data_root() / "simdref"
 
 
 DATA_DIR = _default_data_dir()
-_is_dev_install = DATA_DIR == REPO_ROOT / "data" / "derived"
 
 if _is_dev_install:
     WEB_DIR = REPO_ROOT / "web"
@@ -85,7 +96,7 @@ else:
     # Target the XDG data-root man dir: man-db auto-discovers
     # ~/.local/share/man (or $XDG_DATA_HOME/man) with no MANPATH edits,
     # so plain `man vpaddd` works after `simdref install-manpages`.
-    DEFAULT_MAN_DIR = DATA_DIR.parent / "man"
+    DEFAULT_MAN_DIR = _platform_data_root() / "man"
 
 CATALOG_PATH = DATA_DIR / "catalog.msgpack"
 SQLITE_PATH = DATA_DIR / "catalog.db"
@@ -113,10 +124,10 @@ def _unpack_payload(data: bytes):
 
 def read_installed_version_stamp() -> str | None:
     """Return the package version that last refreshed catalog.db's meta table, or None."""
-    if not SQLITE_PATH.exists():
+    if not file_exists(SQLITE_PATH):
         return None
     try:
-        conn = sqlite3.connect(SQLITE_PATH)
+        conn = open_db(SQLITE_PATH)
         try:
             row = conn.execute("SELECT value FROM meta WHERE key = 'installed_version'").fetchone()
         finally:
@@ -128,7 +139,7 @@ def read_installed_version_stamp() -> str | None:
 
 def write_installed_version_stamp(version: str) -> None:
     """Record the package version that just refreshed catalog.db's meta table."""
-    if not SQLITE_PATH.exists():
+    if not file_exists(SQLITE_PATH):
         return  # best-effort — stamp persistence must not break commands
     try:
         conn = sqlite3.connect(SQLITE_PATH)
@@ -141,7 +152,7 @@ def write_installed_version_stamp(version: str) -> None:
             conn.commit()
         finally:
             conn.close()
-    except sqlite3.DatabaseError:
+    except (sqlite3.DatabaseError, OSError):
         pass  # best-effort — stamp persistence must not break commands
 
 
@@ -271,16 +282,87 @@ def save_catalog(catalog: Catalog, path: Path = CATALOG_PATH) -> None:
     _write_atomic(path, write)
 
 
+def file_exists(path: Path) -> bool:
+    """Return True when ``path`` exists.
+
+    ``Path.exists()`` maps every ``stat()`` error to "missing"; an NFS ``EIO``
+    is not a missing file and must not start a rebuild or a bootstrap.
+    """
+    try:
+        path.stat()
+    except FileNotFoundError:
+        return False
+    return True
+
+
+def read_only_db_uri(path: Path) -> str:
+    """Build the read-only URI for a catalog open.
+
+    ``SIMDREF_DB_IMMUTABLE=1`` adds ``immutable=1`` for file systems where
+    ``flock``/``fcntl`` locks fail (e.g. NFS with ``local_lock=none``).
+    """
+    # quote, not as_uri: as_uri imports urllib.request, then http.client,
+    # then ssl; ssl subclasses socket.socket, which tests may patch.
+    encoding = sys.getfilesystemencoding()
+    errors = sys.getfilesystemencodeerrors()
+    uri = (
+        "file://"
+        + quote(str(path.absolute()), safe="/", encoding=encoding, errors=errors)
+        + "?mode=ro"
+    )
+    if os.environ.get("SIMDREF_DB_IMMUTABLE") == "1":
+        uri += "&immutable=1"
+    return uri
+
+
 def open_db(path: Path = SQLITE_PATH) -> sqlite3.Connection:
-    conn = sqlite3.connect(path)
+    # Queries never write: a read-only URI open needs no journal or sidecar
+    # files and works when the catalog directory is not writable.
+    uri = read_only_db_uri(path)
+    conn = sqlite3.connect(uri, uri=True)
+    try:
+        conn.execute("SELECT 1 FROM sqlite_master LIMIT 1")
+    except sqlite3.OperationalError as exc:
+        conn.close()
+        # SQLITE_READONLY at the first read means recovery: a hot journal or
+        # a missing WAL sidecar needs a write-capable open to settle.
+        if (getattr(exc, "sqlite_errorcode", 0) or 0) & 0xFF != 8:
+            raise
+        rw = sqlite3.connect(path)
+        try:
+            rw.execute("SELECT 1 FROM sqlite_master LIMIT 1")
+        finally:
+            rw.close()
+        conn = sqlite3.connect(uri, uri=True)
     conn.row_factory = sqlite3.Row
     return conn
 
 
-def sqlite_schema_is_current(path: Path = SQLITE_PATH) -> bool:
-    if not path.exists():
+def _is_corrupt_db_error(exc: sqlite3.DatabaseError) -> bool:
+    return (getattr(exc, "sqlite_errorcode", 0) or 0) & 0xFF in (
+        sqlite3.SQLITE_NOTADB,
+        sqlite3.SQLITE_CORRUPT,
+    )
+
+
+def sqlite_schema_is_current(path: Path | None = None) -> bool:
+    """Return True when ``path`` holds a usable catalog schema.
+
+    Returns False for a missing file, a missing/old schema or a confirmed
+    corrupt database (recoverable by a rebuild from the local catalog). A
+    lock or I/O error raises instead: it is not a missing schema and must
+    not trigger a rebuild.
+    """
+    if path is None:
+        path = SQLITE_PATH
+    if not file_exists(path):
         return False
-    conn = sqlite3.connect(path)
+    try:
+        conn = open_db(path)
+    except sqlite3.DatabaseError as exc:
+        if _is_corrupt_db_error(exc):
+            return False
+        raise
     try:
         meta = conn.execute(
             "SELECT name FROM sqlite_master WHERE type='table' AND name='meta'"
@@ -347,8 +429,10 @@ def sqlite_schema_is_current(path: Path = SQLITE_PATH) -> bool:
             item[1] for item in conn.execute("PRAGMA index_list(intrinsics_data)").fetchall()
         }
         return "idx_intrinsic_arm_arch" in intr_indexes
-    except sqlite3.Error:
-        return False
+    except sqlite3.DatabaseError as exc:
+        if _is_corrupt_db_error(exc):
+            return False
+        raise
     finally:
         conn.close()
 

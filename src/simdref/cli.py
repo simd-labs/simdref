@@ -13,6 +13,7 @@ import contextlib
 import json
 import os
 import shutil
+import sqlite3
 import subprocess
 import sys
 import time
@@ -29,6 +30,7 @@ import click
 import httpx
 import typer
 from rich.console import Console
+from rich.text import Text
 
 # Usage errors (missing args, bad flags) normally exit 2 in Click. We reserve
 # exit code 2 strictly for "query valid but no catalog match" in `simdref llm`,
@@ -90,6 +92,7 @@ from simdref.storage import (
     _unpack_payload,
     _write_atomic,
     build_sqlite,
+    file_exists,
     load_catalog,
     load_catalog_from_db,
     load_instruction_from_db,
@@ -533,6 +536,10 @@ def _download_release_or_fallback() -> None:
         )
         err_console.print("run `simdref build` to build from upstream sources (requires llvm-mca)")
         raise typer.Exit(code=1)
+    except sqlite3.DatabaseError as exc:
+        # A lock or I/O error must not fall through to the rebuild fallback below.
+        err_console.print(f"cannot read the catalog database: {exc}", style="red", markup=False)
+        raise typer.Exit(code=1) from exc
     except typer.Exit:
         if CATALOG_PATH.exists():
             err_console.print(
@@ -598,11 +605,18 @@ def ensure_runtime() -> None:
     flow so users don't need to invoke ``simdref update`` manually after
     a ``pip``/``uv`` install or upgrade. Honors ``SIMDREF_SKIP_AUTOUPDATE``.
     """
-    if not CATALOG_PATH.exists() and not SQLITE_PATH.exists():
+    try:
+        missing = not file_exists(CATALOG_PATH) and not file_exists(SQLITE_PATH)
+        schema_current = None if missing else sqlite_schema_is_current()
+    except (sqlite3.DatabaseError, OSError) as exc:
+        # A lock or I/O error is not a missing schema: report it, do not rebuild.
+        err_console.print(f"cannot read the catalog database: {exc}", style="red", markup=False)
+        raise typer.Exit(code=1) from exc
+    if missing:
         _bootstrap_interactive()
         _maybe_auto_update_for_version_change()
         return
-    if not sqlite_schema_is_current():
+    if not schema_current:
         err_console.print(
             "runtime schema is missing or out of date; rebuilding derived runtime artifacts from the local catalog",
             style="yellow",
@@ -2329,7 +2343,7 @@ def doctor() -> None:
     table.add_column("detail", style="dim")
 
     # SQLite runtime (the required artifact)
-    if not SQLITE_PATH.exists():
+    if not file_exists(SQLITE_PATH):
         table.add_row(
             fail_icon, "sqlite index", "[red]missing[/]", f"{SQLITE_PATH} — run `simdref update`"
         )
@@ -2337,7 +2351,16 @@ def doctor() -> None:
         console.print(table)
         console.print(f"\n[red]{failures} check failed.[/]")
         raise typer.Exit(1)
-    if not sqlite_schema_is_current():
+    try:
+        schema_current = sqlite_schema_is_current()
+        schema_error = None
+    except (sqlite3.DatabaseError, OSError) as exc:
+        schema_current = False
+        schema_error = exc
+    if schema_error is not None:
+        table.add_row(fail_icon, "sqlite index", "[red]error[/]", Text(str(schema_error)))
+        failures += 1
+    elif not schema_current:
         table.add_row(
             warn_icon,
             "sqlite index",
@@ -2403,7 +2426,7 @@ def doctor() -> None:
         warnings += 1
 
     # FTS smoke test
-    if SQLITE_PATH.exists() and sqlite_schema_is_current():
+    if schema_current:
         try:
             from simdref.storage import open_db
 
@@ -2423,7 +2446,7 @@ def doctor() -> None:
                 )
                 warnings += 1
         except Exception as exc:
-            table.add_row(fail_icon, "fts search", "[red]error[/]", str(exc))
+            table.add_row(fail_icon, "fts search", "[red]error[/]", Text(str(exc)))
             failures += 1
 
     # Man page directory (informational — missing is fine)

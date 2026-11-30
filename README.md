@@ -39,6 +39,10 @@ necessary. The plain `pip install simdref` covers queries, the LSP and
 `pip install 'simdref[ingest]'`, or `uv tool install 'simdref[ingest]'`
 with uv. Only `isa build` uses `llvm-mca` 18+ on `PATH`.
 
+Set `SIMDREF_DATA_DIR` to move the catalog data directory (default `$XDG_DATA_HOME/simdref`, or `~/.local/share/simdref` on Linux; the editable install uses `data/derived`).
+Set `SIMDREF_DB_IMMUTABLE=1` to open the catalog with no file locks (for file systems where `flock`/`fcntl` fail, e.g. NFS with `local_lock=none`).
+Use `SIMDREF_DB_IMMUTABLE=1` only with a frozen snapshot: the catalog must not change while a reader has it open, so an in-place write (such as a version stamp) can give stale results.
+
 Pre-release builds live on TestPyPI:
 
 ```bash

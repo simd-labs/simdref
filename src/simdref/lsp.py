@@ -1813,15 +1813,18 @@ def _inlay_hints(conn, text: str, language_id: str, uri: str, start: int, end: i
 
 def _open_catalog() -> sqlite3.Connection | None:
     path = Path(os.environ.get("SIMDREF_CATALOG") or SQLITE_PATH)
-    try:
-        # A stale schema opens fine but fails at the first payload read.
-        return open_db(path=path) if sqlite_schema_is_current(path) else None
-    except sqlite3.Error:
-        return None
+    # A stale schema opens fine but fails at the first payload read.
+    return open_db(path=path) if sqlite_schema_is_current(path) else None
 
 
 def main() -> int:
-    conn = _open_catalog()
+    catalog_error: str | None = None
+    try:
+        conn = _open_catalog()
+    except sqlite3.DatabaseError as exc:
+        # A lock or I/O error is not a missing catalog: report the real error.
+        conn = None
+        catalog_error = str(exc)
     session = Session(documents={})
     while True:
         message = _jsonrpc_read()
@@ -1852,7 +1855,12 @@ def main() -> int:
                     {
                         "jsonrpc": "2.0",
                         "method": "window/showMessage",
-                        "params": {"type": 2, "message": CATALOG_MISSING},
+                        "params": {
+                            "type": 2,
+                            "message": f"simdref catalog error: {catalog_error}"
+                            if catalog_error
+                            else CATALOG_MISSING,
+                        },
                     }
                 )
         elif method == "shutdown":
