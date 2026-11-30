@@ -128,23 +128,63 @@ def _heading_parts(heading: str) -> tuple[str, list[str]] | None:
     return head.strip(), ops
 
 
-def _syntax_block(body: str) -> str | None:
-    """Text of the first <pre> after the Syntax rubric, else None."""
+def _tag_name(inner: str) -> tuple[str, bool]:
+    """(casefolded tag name, is closing) of one tag_at candidate."""
+    raw = inner.strip()
+    closing = raw.startswith("/")
+    words = (raw[1:] if closing else raw).split(None, 1)
+    return (words[0].casefold() if words else ""), closing
+
+
+def _comment_end(body: str, start: int, end: int) -> int:
+    """Position after an HTML comment whose tag_at candidate ends at end."""
+    stop = body.find("-->", end)
+    return stop + 3 if stop >= 0 else end
+
+
+def _syntax_blocks(body: str) -> list[str]:
+    """Texts of the <pre> blocks after the Syntax rubric.
+
+    One Syntax region can hold several pre blocks (one per form group,
+    as in the mma section); every block up to the next rubric or section
+    boundary counts. The shared tag scanner matches exact tag names,
+    case insensitively, so ``<PRE>`` counts and an HTML comment is not a
+    boundary.
+    """
     mark = body.find(_RUBRIC_SYNTAX)
     if mark < 0:
-        return None
-    probe = mark + len(_RUBRIC_SYNTAX)
+        return []
+    texts: list[str] = []
+    pos = mark + len(_RUBRIC_SYNTAX)
     while True:
-        hit = tag_at(body, probe)
-        if hit is None:
-            return None
-        start, end, inner = hit
-        if inner.casefold().startswith("pre"):
-            close = body.find("</pre>", end)
-            if close < 0:
-                return None
-            return html.unescape(strip_html(body[end:close], (), generic=""))
-        probe = start + 1
+        found = tag_at(body, pos)
+        if found is None:
+            return texts
+        start, end, inner = found
+        if inner.lstrip().startswith("!"):
+            pos = _comment_end(body, start, end)
+            continue
+        name, closing = _tag_name(inner)
+        if name == "section" or (name == "p" and not closing and 'class="rubric"' in inner):
+            return texts
+        if name == "pre" and not closing:
+            close = end
+            while True:
+                nxt = tag_at(body, close)
+                if nxt is None:
+                    return texts
+                stop, close_end, close_inner = nxt
+                if close_inner.lstrip().startswith("!"):
+                    close = _comment_end(body, stop, close_end)
+                    continue
+                close_name, close_closing = _tag_name(close_inner)
+                if close_name == "pre" and close_closing:
+                    break
+                close = close_end
+            texts.append(html.unescape(strip_html(body[end:stop], (), generic="")))
+            pos = close_end
+            continue
+        pos = end
 
 
 def _split_top_commas(text: str) -> list[str]:
@@ -163,12 +203,45 @@ def _split_top_commas(text: str) -> list[str]:
     return [part.strip() for part in parts if part.strip()]
 
 
-def _parse_syntax(text: str) -> tuple[list[str], dict[str, list[str]]]:
-    """(template lines, qualifier sets) from one Syntax pre block."""
-    templates: list[str] = []
-    qualifiers: dict[str, list[str]] = {}
+def _statement_complete(text: str) -> bool:
+    """A template line ends at a top-level ';' or at a closed operand list.
+
+    The tensor-copy sections end their statements at ']' or '}' and write
+    no ';'. A bare label line ("FP8 floating point type") has neither a
+    terminator nor an operand list and drops.
+    """
+    if _top_level_char(text, ";") >= 0:
+        return True
+    stripped = text.rstrip()
+    return (
+        bool(stripped)
+        and stripped[-1] in "]}"
+        and 0 < stripped.count("[") == stripped.count("]")
+        and stripped.count("{") == stripped.count("}")
+    )
+
+
+def _parse_syntax(text: str) -> list[tuple[str, dict[str, list[str]]]]:
+    """(template line, its qualifier scope) pairs from one Syntax pre block.
+
+    A set definition binds its values to the forms parsed before it: a
+    form group writes its template and then its sets, while other blocks
+    write every template first. A form keeps the first definition of each
+    name, so later groups do not overwrite it. A name never bound to a
+    form falls back to the block's first definition.
+    """
+    entries: list[tuple[str, dict[str, list[str]]]] = []
+    first: dict[str, list[str]] = {}
     lines = [line.strip() for line in text.split("\n")]
     index = 0
+
+    def bind(name: str, values: list[str]) -> None:
+        if name not in first:
+            first[name] = values
+        for _template, scope in entries:
+            if not scope.get(name):
+                scope[name] = values
+
     while index < len(lines):
         line = lines[index]
         if not line or line.startswith("//"):
@@ -191,28 +264,35 @@ def _parse_syntax(text: str) -> tuple[list[str], dict[str, list[str]]]:
             # `.dtype = .atype = .btype = { ... }` names three sets.
             for part in line.split("=")[:-1]:
                 name = part.strip().lstrip(".")
-                if name and not qualifiers.get(name):
-                    qualifiers[name] = _split_top_commas(inner)
+                if name:
+                    bind(name, _split_top_commas(inner))
             index = follow
             continue
-        # Template lines wrap in the source: join until the statement's ';'.
-        # A following line with an "=" starts a set definition or its
-        # annotation, so a pending fragment before it is dropped.
+        # Template lines wrap in the source: join until the statement is
+        # complete. The tensor-copy sections write no ';': their statement
+        # ends at its closed operand list, and a bare line there is a group
+        # label ("FP8 floating point type") that drops. A complete form
+        # stops at a comment, a set definition, a blank line, or the first
+        # line of the next form; an incomplete fragment drops there.
         pending = line
         while _top_level_char(pending, ";") < 0:
             if index + 1 >= len(lines):
-                pending = ""
                 break
             follow_line = lines[index + 1]
-            if not follow_line or follow_line.startswith("//") or "=" in follow_line:
-                pending = ""
+            if follow_line.startswith("//") or "=" in follow_line or not follow_line:
+                break
+            if _statement_complete(pending) and _leading_token(follow_line) is not None:
                 break
             index += 1
             pending += " " + follow_line
-        if pending:
-            templates.append(pending)
+        if _statement_complete(pending):
+            entries.append((pending, {}))
         index += 1
-    return templates, qualifiers
+    for _template, scope in entries:
+        for name, values in first.items():
+            if not scope.get(name):
+                scope[name] = values
+    return entries
 
 
 def _top_level_char(tail: str, char: str) -> int:
@@ -255,12 +335,17 @@ def _leading_token(template: str) -> str | None:
     return token.casefold() if _looks_like_op(token) else None
 
 
-def _template_parts(template: str, set_names: frozenset[str]) -> tuple[str, str] | None:
+def _template_parts(
+    template: str, set_names: frozenset[str], op_names: list[str]
+) -> tuple[str, str] | None:
     """(mnemonic, form) from one template line, else None.
 
     The mnemonic is the leading literal token minus the segments that
-    name a qualifier set of the block. The form is the operand tail up
-    to the first top-level semicolon.
+    name a qualifier set of the block. When that drop would lose the
+    section's instruction name (``tcgen05.wait_operation`` names a set,
+    not the op), the key takes the section's op name with the literal
+    tail instead. The form is the operand tail up to the first top-level
+    semicolon.
     """
     token = _leading_token(template)
     if token is None:
@@ -283,7 +368,32 @@ def _template_parts(template: str, set_names: frozenset[str]) -> tuple[str, str]
     chain = [seg for seg in token.split(".") if seg not in set_names]
     if not chain:
         chain = token.split(".")
-    return ".".join(chain), form
+    mnemonic = ".".join(chain)
+    ops = [name.casefold().split(".") for name in op_names]
+    placeholders = {name.casefold() for name in set_names}
+    if not any(_op_covers(op, chain, frozenset()) for op in ops):
+        for op in ops:
+            if _op_covers(op, token.split("."), placeholders):
+                tail = [seg for seg in token.split(".")[len(op) :] if seg not in set_names]
+                mnemonic = ".".join([*op, *tail])
+                break
+    return mnemonic, form
+
+
+def _op_covers(op: list[str], segs: list[str], placeholders: frozenset[str] | set[str]) -> bool:
+    """True when segs start with the op's segments.
+
+    Segment names match exactly, never by character prefix ("waiting" is
+    not "wait"). A declared placeholder segment stands in for its op
+    segment on the original token when it extends that segment
+    (``wait_operation`` covers ``wait``, while ``vop`` does not cover
+    ``vadd``).
+    """
+    if len(segs) < len(op):
+        return False
+    return all(
+        seg == name or (seg in placeholders and seg.startswith(name)) for name, seg in zip(op, segs)
+    )
 
 
 def _notes_prose(body: str, marker: str) -> str:
@@ -560,13 +670,12 @@ def _section_rows(body: str, section_id: str, title: str = "") -> list[dict[str,
     if parts is None:
         return []
     category, ops = parts
-    syntax_text = _syntax_block(body)
-    if syntax_text is None:
+    syntax_texts = _syntax_blocks(body)
+    if not syntax_texts:
         return []
-    templates, qualifiers = _parse_syntax(syntax_text)
-    if not templates:
+    entries = [entry for text in syntax_texts for entry in _parse_syntax(text)]
+    if not entries:
         return []
-    set_names = frozenset(qualifiers)
     versions = _ptx_versions(_notes_prose(body, _RUBRIC_PTX_NOTES))
     floors = _sm_floors(_notes_prose(body, _RUBRIC_TARGET_NOTES))
     subs = _sub_sections(body, ops)
@@ -575,8 +684,8 @@ def _section_rows(body: str, section_id: str, title: str = "") -> list[dict[str,
 
     doc_heading = heading_of(build_tree(body))
     rows: list[dict[str, Any]] = []
-    for template in templates:
-        parsed = _template_parts(template, set_names)
+    for template, qualifiers in entries:
+        parsed = _template_parts(template, frozenset(qualifiers), ops)
         if parsed is None:
             continue
         mnemonic, form = parsed

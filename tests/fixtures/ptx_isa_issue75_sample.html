@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>9. Tensor Core Instructions — Sample ISA 9.9 documentation</title>
+</head>
+<body>
+<div class="wy-nav-content">
+<div role="main" class="section">
+
+<section id="tcgen05-instructions-tcgen05-wait">
+<span id="id201"></span><h3>
+<span class="section-number">9.7.18.8.5. </span><a class="reference internal" href="#tcgen05-instructions-tcgen05-wait">Tensorcore 5th Generation Instructions: <code class="docutils literal notranslate"><span class="pre">tcgen05.wait</span></code></a><a class="headerlink" href="#tcgen05-instructions-tcgen05-wait" title="Permalink to this headline">&#182;</a>
+</h3>
+<p class="rubric"><code class="docutils literal notranslate"><span class="pre">tcgen05.wait</span></code></p>
+<p>Wait for prior tcgen05 memory operations.</p>
+<p class="rubric">Syntax</p>
+<div class="highlight-text notranslate">
+<div class="highlight"><pre><span></span>tcgen05.wait_operation.sync.aligned;
+
+.wait_operation = { .wait::ld, .wait::st }
+</pre></div>
+</div>
+<p class="rubric">PTX ISA Notes</p>
+<p>tcgen05.wait introduced in PTX ISA version 8.7.</p>
+<p class="rubric">Target ISA Notes</p>
+<p>tcgen05.wait requires sm_100a or higher.</p>
+</section>
+
+<section id="warp-level-matrix-instructions-mma">
+<span id="id202"></span><h3>
+<span class="section-number">9.7.16.5.14. </span><a class="reference internal" href="#warp-level-matrix-instructions-mma">Multiply-and-Accumulate Instruction: <code class="docutils literal notranslate"><span class="pre">mma</span></code></a><a class="headerlink" href="#warp-level-matrix-instructions-mma" title="Permalink to this headline">&#182;</a>
+</h3>
+<p class="rubric">Syntax</p>
+<div class="highlight-text notranslate">
+<div class="highlight"><pre><span></span>mma.sync.aligned.m16n8k16.row.col.dtype.f16.f16.ctype d, a, b, c;
+
+.alayout = {.row, .col};
+.ctype   = {.f16, .f32};
+.dtype   = {.f16, .f32};
+</pre></div>
+</div>
+<div class="highlight-text notranslate">
+<div class="highlight"><pre><span></span>mma.sync.aligned.m16n8k32.row.col.kind.dtype.f8f6f4type.f8f6f4type.ctype d, a, b, c;
+
+.f8f6f4type = {.e4m3, .e5m2, .e3m2, .e2m3, .e2m1};
+.ctype      = {.f16, .f32};
+.dtype      = {.f16, .f32};
+.kind       = {.kind::f8f6f4};
+</pre></div>
+</div>
+<p class="rubric">PTX ISA Notes</p>
+<p>mma.sync.aligned.m16n8k32.row.col.kind::f8f6f4 introduced in PTX ISA version 8.7.</p>
+<p class="rubric">Target ISA Notes</p>
+<p>mma.sync.aligned.m16n8k32.row.col.kind::f8f6f4 requires sm_120a or higher.</p>
+</section>
+
+<section id="data-movement-and-conversion-instructions-cp-async-bulk-tensor">
+<span id="id203"></span><h3>
+<span class="section-number">9.7.10.28.5.3. </span><a class="reference internal" href="#data-movement-and-conversion-instructions-cp-async-bulk-tensor">Data Movement and Conversion Instructions: <code class="docutils literal notranslate"><span class="pre">cp.async.bulk.tensor</span></code></a><a class="headerlink" href="#data-movement-and-conversion-instructions-cp-async-bulk-tensor" title="Permalink to this headline">&#182;</a>
+</h3>
+<p class="rubric">Syntax</p>
+<div class="highlight-text notranslate">
+<div class="highlight"><pre><span></span>// global -&gt; shared::cta
+cp.async.bulk.tensor.dim.dst.src{.load_mode}.completion_mechanism{.cta_group}
+                                   [dstMem], [tensorMap{, gAddrToOverride}, tensorCoords], [mbar]
+
+.dst =                  { .shared::cta }
+.src =                  { .global }
+.dim =                  { .1d, .2d, .3d }
+.completion_mechanism = { .mbarrier::complete_tx::bytes }
+.cta_group =            { .cta_group::1, .cta_group::2 }
+.load_mode =            { .tile }
+</pre></div>
+</div>
+<p class="rubric">PTX ISA Notes</p>
+<p>cp.async.bulk.tensor introduced in PTX ISA version 8.0.</p>
+<p class="rubric">Target ISA Notes</p>
+<p>cp.async.bulk.tensor requires sm_90 or higher.</p>
+</section>
+
+</div>
+</div>
+</body>
+</html>
