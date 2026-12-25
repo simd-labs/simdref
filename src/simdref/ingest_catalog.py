@@ -33,6 +33,7 @@ from simdref.htmltext import squeeze, strip_html, tidy, unwrap_anchors
 from simdref.ingest_pdf import find_pdf_source_path, load_or_parse_pdf_source, merge_pdf_enrichment
 from simdref.ingest_sources import (
     fetch_arm_a64_data,
+    SourceUnavailableError,
     fetch_arm_acle_data,
     fetch_cuda_data,
     fetch_cuda_doc_data,
@@ -1724,6 +1725,8 @@ def build_catalog(
     emit("Parsing intrinsic catalog")
     intrinsics = parse_intel_payload(intel_text)
     arm_intrinsics = parse_arm_intrinsics_payload(arm_acle_text)
+    if not arm_intrinsics:
+        raise SourceUnavailableError(f"zero Arm intrinsics from {arm_acle_source.url}")
     intrinsics.extend(arm_intrinsics)
     intrinsics.extend(parse_riscv_intrinsics_payload(riscv_intrinsics_text))
     cuda_rows = parse_cuda_intrinsics_payload(cuda_text)

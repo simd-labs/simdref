@@ -69,7 +69,6 @@ from simdref import __version__
 from simdref.ingest import build_catalog
 from simdref.ingest_sources import (
     refresh_local_arm_a64_archive,
-    refresh_local_arm_intrinsics_bundle,
 )
 from simdref.manpages import write_manpages
 from simdref import perf
@@ -428,13 +427,6 @@ def _build_runtime_locally(*, man_dir: Path, include_sdm: bool = False) -> None:
         ctx = _nullcontext()
 
     with ctx:
-        status("Refreshing local Arm intrinsics cache")
-        try:
-            written = refresh_local_arm_intrinsics_bundle(on_progress=on_progress)
-        except Exception as exc:
-            err_console.print(f"Arm intrinsics download failed: {exc}", style="red")
-            raise typer.Exit(code=1) from exc
-        status(f"Refreshed {len(written)} Arm JSON files in {written[0].parent}")
         status("Fetching Arm A64 AARCHMRS archive (large, one-time download)")
         try:
             archive_path = refresh_local_arm_a64_archive(on_progress=on_progress)

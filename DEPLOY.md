@@ -18,7 +18,7 @@ Edges: `test` and `package` follow `build-catalog`. `publish-data` follows all t
 
 ### Phase 1: data creation
 
-- `build-catalog` installs LLVM 23 (tested version 23.1.4) and the `simdref[ingest]` extra, vendors RISC-V sources, runs `simdref build` (SDM always included), validates upstream ingestion, uploads the catalog bundle as the `catalog` artifact. Before the build it downloads the `upstream-cache` asset into `vendor/intel-cache/`. The Intel fetch reads that copy only when no live source answers.
+- `build-catalog` installs LLVM 23 (tested version 23.1.4) and the `simdref[ingest]` extra, vendors RISC-V sources, runs `simdref build` (SDM always included), validates upstream ingestion, uploads the catalog bundle as the `catalog` artifact. Before the build it downloads the `upstream-cache` asset into `vendor/intel-cache/`. The Intel fetch reads that copy only when no live source answers. It also downloads `arm-intrinsics.zip` into `vendor/arm-cache/`, for when the Arm intrinsics site does not answer.
 
 ### Phase 2: data use (parallel)
 

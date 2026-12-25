@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import html
+import contextlib
 import io
 import subprocess
 import sys
@@ -43,7 +44,6 @@ ARM_A64_ARCHIVE_URL = (
     "https://developer.arm.com/-/cdn-downloads/permalink/Exploration-Tools-OS-Machine-Readable-Data/"
     "AARCHMRS_BSD/AARCHMRS_OPENSOURCE_A_profile_FAT-2026-06.tar.gz"
 )
-ARM_ACLE_ARCHIVE_URL = "https://codeload.github.com/ARM-software/acle/zip/refs/heads/main"
 ARM_INTRINSICS_DATA_BASE_URL = (
     "https://developer.arm.com/architectures/instruction-sets/intrinsics/data/"
 )
@@ -87,6 +87,10 @@ LOCAL_ARM_OPERATIONS_JSONS = [
 ]
 LOCAL_ARM_EXAMPLES_JSONS = [
     _REPO_ROOT / "vendor" / "arm" / "examples.json",
+]
+# Copy of the three JSON files, for when the Arm site does not answer.
+LOCAL_ARM_INTRINSICS_CACHE_ARCHIVES = [
+    _REPO_ROOT / "vendor" / "arm-cache" / "arm-intrinsics.zip",
 ]
 LOCAL_ARM_ACLE_ARCHIVES = [
     _REPO_ROOT / "vendor" / "arm" / "acle-main.zip",
@@ -670,72 +674,83 @@ def read_local_arm_a64_xml_briefs() -> tuple[dict[str, str], dict[str, str]]:
     return {}, {}
 
 
-def refresh_local_arm_intrinsics_bundle(
-    on_progress: Callable[[int, int], None] | None = None,
-) -> list[Path]:
-    target_dir = LOCAL_ARM_INTRINSICS_JSONS[0].parent
-    target_dir.mkdir(parents=True, exist_ok=True)
-    downloads = [
-        (ARM_INTRINSICS_JSON_URL, LOCAL_ARM_INTRINSICS_JSONS[0]),
-        (ARM_INTRINSICS_OPERATIONS_JSON_URL, LOCAL_ARM_OPERATIONS_JSONS[0]),
-        (ARM_INTRINSICS_EXAMPLES_JSON_URL, LOCAL_ARM_EXAMPLES_JSONS[0]),
+def _fetch_arm_intrinsics_site() -> tuple[str, SourceVersion]:
+    texts = [
+        _fetch_text(url)
+        for url in (
+            ARM_INTRINSICS_JSON_URL,
+            ARM_INTRINSICS_OPERATIONS_JSON_URL,
+            ARM_INTRINSICS_EXAMPLES_JSON_URL,
+        )
     ]
-    written: list[Path] = []
-    total = len(downloads)
-    with httpx.Client(follow_redirects=True, timeout=120.0) as client:
-        for url, path in downloads:
-            response = client.get(url)
-            response.raise_for_status()
-            path.write_text(response.text)
-            written.append(path)
-            if on_progress is not None:
-                on_progress(len(written), total)
-    return written
+    return _save_arm_intrinsics(texts), SourceVersion(
+        source="arm-intrinsics-site",
+        version="live-json",
+        fetched_at=now_iso(),
+        url=ARM_INTRINSICS_JSON_URL,
+    )
+
+
+def _save_arm_intrinsics(texts: list[str]) -> str:
+    """Return the bundle of the three JSON texts, and save them in ``vendor/arm/``.
+
+    A set with no intrinsics raises, and the files stay as they were.
+    ``arm_instructions`` reads ``intrinsics.json`` from there for the A64 summaries.
+    """
+    payload = _arm_intrinsics_bundle_payload(*texts)
+    if not _has_arm_intrinsics(payload):
+        raise ValueError("no Arm intrinsics in the JSON files")
+    local = (LOCAL_ARM_INTRINSICS_JSONS, LOCAL_ARM_OPERATIONS_JSONS, LOCAL_ARM_EXAMPLES_JSONS)
+    with contextlib.suppress(OSError):  # a read-only install keeps the download
+        for paths, text in zip(local, texts):
+            for path in paths[:1]:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(text)
+    return payload
+
+
+def _read_arm_intrinsics_cache_archive() -> tuple[str, SourceVersion] | None:
+    for archive in LOCAL_ARM_INTRINSICS_CACHE_ARCHIVES:
+        if not archive.exists():
+            continue
+        with zipfile.ZipFile(archive) as zf:
+            texts = [
+                zf.read(name).decode("utf-8")
+                for name in ("intrinsics.json", "operations.json", "examples.json")
+            ]
+        return _save_arm_intrinsics(texts), SourceVersion(
+            source="arm-intrinsics-site",
+            version=f"archive:{archive.name}",
+            fetched_at=now_iso(),
+            url=str(archive),
+        )
+    return None
+
+
+def _has_arm_intrinsics(payload: str) -> bool:
+    from simdref.ingest_catalog import parse_arm_intrinsics_payload  # import cycle
+
+    return bool(parse_arm_intrinsics_payload(payload))
 
 
 def fetch_arm_acle_data() -> tuple[str, SourceVersion]:
-    local_intrinsics_bundle = _read_local_arm_intrinsics_bundle()
-    if local_intrinsics_bundle is not None:
-        return local_intrinsics_bundle
+    for read in (
+        _fetch_arm_intrinsics_site,
+        _read_local_arm_intrinsics_bundle,
+        _read_arm_intrinsics_cache_archive,
+    ):
+        try:
+            found = read()
+            if found is not None and _has_arm_intrinsics(found[0]):
+                return found
+        except Exception:
+            pass
     local_archive = _read_local_arm_acle_archive()
     if local_archive is not None:
         return local_archive
     local = _read_local_text(LOCAL_ARM_ACLE_JSONS, "arm-acle", "local-json")
     if local is not None:
         return local
-    try:
-        payload = _arm_intrinsics_bundle_payload(
-            _fetch_text(ARM_INTRINSICS_JSON_URL),
-            _fetch_text(ARM_INTRINSICS_OPERATIONS_JSON_URL),
-            _fetch_text(ARM_INTRINSICS_EXAMPLES_JSON_URL),
-        )
-        return payload, SourceVersion(
-            source="arm-intrinsics-site",
-            version="live-json",
-            fetched_at=now_iso(),
-            url=ARM_INTRINSICS_JSON_URL,
-        )
-    except Exception:
-        pass
-    try:
-        with httpx.Client(follow_redirects=True, timeout=60.0) as client:
-            resp = client.get(ARM_ACLE_ARCHIVE_URL)
-            resp.raise_for_status()
-            with zipfile.ZipFile(io.BytesIO(resp.content)) as zf:
-                payload = _arm_acle_bundle_payload(
-                    _extract_zip_text(zf, ARM_ACLE_NEON_DB_PATH),
-                    _extract_zip_text(zf, ARM_ACLE_NEON_CLASSIFICATION_PATH),
-                    _extract_zip_text(zf, ARM_ACLE_MAIN_MD_PATH),
-                    _extract_zip_text(zf, ARM_ACLE_NEON_MD_PATH),
-                )
-            return payload, SourceVersion(
-                source="arm-acle",
-                version="archive-download",
-                fetched_at=now_iso(),
-                url=ARM_ACLE_ARCHIVE_URL,
-            )
-    except Exception:
-        pass
     raise SourceUnavailableError("Arm ACLE intrinsics data is unreachable.")
 
 

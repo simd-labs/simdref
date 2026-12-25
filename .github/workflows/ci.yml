@@ -110,6 +110,12 @@ jobs:
           mkdir -p vendor/intel-cache
           gh release download upstream-cache -p intel-intrinsics.zip -D vendor/intel-cache
 
+      - name: Download Arm intrinsics copy (fallback)
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release download upstream-cache -p arm-intrinsics.zip -D vendor/arm-cache
+
       - name: Build catalog
         run: python -u -m simdref build
 
