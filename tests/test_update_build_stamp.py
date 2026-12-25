@@ -31,11 +31,6 @@ class UpdateBuildStampTests(unittest.TestCase):
         patches = [
             mock.patch.object(
                 cli,
-                "refresh_local_arm_intrinsics_bundle",
-                lambda on_progress=None: [tmp / "arm.json"],
-            ),
-            mock.patch.object(
-                cli,
                 "refresh_local_arm_a64_archive",
                 lambda on_progress=None: tmp / "AARCHMRS.tar",
             ),
