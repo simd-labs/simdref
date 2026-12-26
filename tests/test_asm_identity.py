@@ -234,6 +234,21 @@ class TestAarch64Document:
         assert results[0].row.mnemonic == "RET"
         assert results[1].row.mnemonic == "HINT"
 
+    def test_relocated_word_never_refines_the_whole_table(self, tmp_path, monkeypatch):
+        # Every byte of a relocated adrp is a fixup, so it matches every row.
+        nodes = [_enc_node("ADRP_only_pcreladdr", "ADRP", [(31, 1, "1"), (24, 5, "10000")])]
+        nodes += [_enc_node(f"HINT_{n}", "HINT", [(12, 20, f"{n:020b}")]) for n in range(50)]
+        db = _arm_catalog(nodes, tmp_path)
+        sizes = []
+
+        def spy(hits):
+            sizes.append(len(hits))
+            return _refine_subset(hits)
+
+        monkeypatch.setattr("simdref.asm_identity._refine_subset", spy)
+        identify("adrp x0, symbol", "aarch64", catalog_path=db)
+        assert sizes == [1]
+
     def test_line_with_no_row_says_so(self, tmp_path):
         db = _arm_catalog([_enc_node("HINT_hints", "HINT", [(22, 10, "1101010100")])], tmp_path)
         results = identify("ret", "aarch64", catalog_path=db)

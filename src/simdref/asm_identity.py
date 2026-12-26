@@ -1228,8 +1228,7 @@ def _identify_words(probed, results, catalog: _Catalog, arch: str) -> None:
                 matched = [
                     (mask, match, row) for mask, match, row in bucket if (word & mask) == match
                 ]
-            refined = _refine_subset(matched)
-            rows = [row for _mask, _match, row in refined]
+            rows = []
             checks = [(mask, row) for mask, _match, row in matched]
             # An alias row and its target row share one encoding (the aliasof
             # link names the target). The line's mnemonic names the row; a
@@ -1258,6 +1257,10 @@ def _identify_words(probed, results, catalog: _Catalog, arch: str) -> None:
                 if len(contested) == 1:
                     fid, members = contested[0]
                     rows = [row for row in members if row.form.casefold() == fid]
+            if not rows:
+                # Last, because it is quadratic and a relocated word such as
+                # adrp has no known bits and matches every pattern.
+                rows = [row for _mask, _match, row in _refine_subset(matched)]
         else:
             if len(raw) not in (2, 4):
                 result.reason = "no catalog row (not a 16/32-bit word)"
