@@ -261,7 +261,19 @@ def test_bare_mov_takes_its_own_file_brief(xml_archive):
     assert _summary(rows, "MOV") == "Move register value."
 
 
-def test_acle_alias_text_is_untouched(xml_archive, monkeypatch):
+def test_brief_of_the_own_file_wins_over_the_acle_line(xml_archive, monkeypatch):
+    # The ACLE map has one line for each mnemonic; the file is about this form.
+    monkeypatch.setattr(
+        arm_instructions,
+        "_acle_instruction_summaries",
+        lambda: {"FMLA": "Floating-point fused Multiply-Add to accumulator (by element)"},
+    )
+    node = _node("FMLA", "FMLA_asimdsame_only", operation_id="FMLA_advsimd_vec")
+    rows = parse_arm_instruction_payload(json.dumps(_tree([node], group="simd_dp")))
+    assert "(vector)" in _summary(rows, "FMLA")
+
+
+def test_acle_alias_text_stays_without_an_own_file(xml_archive, monkeypatch):
     monkeypatch.setattr(
         arm_instructions,
         "_acle_instruction_summaries",
@@ -277,7 +289,7 @@ def test_acle_alias_text_is_untouched(xml_archive, monkeypatch):
                         alias_children=(
                             _alias_child(
                                 "MOV",
-                                operation_id="MOV_ORR_log_shift",
+                                operation_id="mov_mova_z_p_rza",
                                 condition={
                                     "_type": "AST.Function",
                                     "name": "IsFeatureImplemented",
@@ -291,7 +303,7 @@ def test_acle_alias_text_is_untouched(xml_archive, monkeypatch):
             )
         )
     )
-    # ACLE text is sourced and ranks above the brief on alias rows too.
+    # The fixture has no file for this alias, and the name MOV is ambiguous.
     assert _summary(rows, "MOV") == "ACLE move text."
 
 

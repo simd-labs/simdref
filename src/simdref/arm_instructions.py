@@ -108,17 +108,6 @@ def _a64xml_summaries() -> tuple[dict[str, str], dict[str, str]]:
     )
 
 
-def _a64xml_brief(mnemonic: str, operation_id: str = "") -> str:
-    """The brief a row earns: its ``operation_id`` file's, else its name's.
-
-    The name fallback exists only where every XML file naming the mnemonic
-    gives the same brief; conflicting briefs give none, never a file-order
-    pick (issue #65 m1 round 2).
-    """
-    by_file, by_name = _a64xml_summaries()
-    return by_file.get(operation_id.strip().upper()) or by_name.get(mnemonic.strip().upper()) or ""
-
-
 # A64 condition-code spellings for B.cond with their encoded cond field value
 # (Arm ARM cond field, B.cond bits 3:0; llvm-mc -show-inst prints the same
 # value as the Bcc immediate). The hs/lo spellings share the cs/cc values, as
@@ -149,6 +138,12 @@ def _generated_summary(mnemonic: str, isa: list[str] | None = None, operation_id
     core = mnemonic.strip().upper()
     if not core:
         return "Arm instruction."
+    by_file, by_name = _a64xml_summaries()
+    # The ACLE map has one sentence for each mnemonic, so it calls every FMLA
+    # "(by element)". The brief of the row's own file describes the form.
+    brief = by_file.get(operation_id.strip().upper())
+    if brief:
+        return f"{brief}."
     if isa is None or _SIMD_ISAS.intersection(isa):
         # Scalar/base rows share the mnemonic with the vector form but must
         # not take its ACLE text; they fall through to table and generated.
@@ -158,7 +153,8 @@ def _generated_summary(mnemonic: str, isa: list[str] | None = None, operation_id
     title = _AARCHMRS_TITLES.get(core)
     if title:
         return f"{title}."
-    brief = _a64xml_brief(core, operation_id)
+    # A name that several files describe differently has no entry here.
+    brief = by_name.get(core)
     if brief:
         return f"{brief}."
     if core.startswith("ADD"):
@@ -747,9 +743,7 @@ def _alias_children(
         for tag in _alias_feature_tags(alias.get("condition")):
             if tag not in row_isa:
                 row_isa.append(tag)
-        # Sourced text (the target's title) keeps the row byte-identical;
-        # the alias's own A64 XML brief fills only generated text, ranked
-        # after the ACLE line like the walk path (#65 m1 round 2).
+        # Sourced text (the target's title) keeps the row byte-identical.
         alias_opid = str(alias.get("operation_id") or "").strip()
         summary = target_title or _generated_summary(mnemonic, row_isa, alias_opid)
         if not summary.endswith("."):
