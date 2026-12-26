@@ -1813,8 +1813,8 @@ class SimdrefApp(App):
             return False
         if any(getattr(event, name, False) for name in ("ctrl", "alt", "meta")):
             return False
-        # vim-style list navigation is handled by bindings; don't swallow as input.
-        if event.key in {"j", "k"} and isinstance(self.focused, (ListView, VerticalScroll)):
+        # A key with a binding runs that binding (/ ? f c q j k 1-9); don't swallow it as input.
+        if event.key in self.active_bindings:
             return False
         search_input.value += event.character
         search_input.focus()
