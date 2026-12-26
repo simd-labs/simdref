@@ -18,8 +18,9 @@ from simdref.asm_identity import (
     identify_lines,
     isa_by_acceptance,
 )
+from simdref.lsp import identity_keys
 from simdref.models import Catalog, InstructionRecord, SourceVersion
-from simdref.storage import build_sqlite
+from simdref.storage import build_sqlite, open_db
 
 LLVM_MC = _tool_path("SIMDREF_LLVM_MC", "llvm-mc") or ""
 XED = _tool_path("SIMDREF_XED", "xed") or ""
@@ -311,3 +312,13 @@ def test_rv_mattr_derives_and_caches(tmp_path):
     assert ai._rv_mattr(str(fake), "riscv64") == got
     # one help run, one probe per name, one union probe per kept name
     assert len(log.read_text().splitlines()) == 5
+
+
+@needs_tools
+def test_dollar_in_a_symbol_keeps_the_byte_rows_of_an_intel_file(tmp_path):
+    """The RISC-V key "xor" is an exact name, but the bytes prove the x86 row."""
+    rows = [_x86_row("XOR (R32, R32)", _iform("31c0")), _rv_row("xor", 0xFFFF, 0)]
+    with open_db(_db(rows, tmp_path)) as conn:
+        for symbol in ("_ZN1fclEv", "_ZNK3$_0clEv"):
+            keys = identity_keys(["xor eax, eax", f"call {symbol}"], None, conn)
+            assert keys[0] == "x86:xor (r32, r32)", symbol

@@ -1188,6 +1188,7 @@ def identity_keys(
     if not texts:
         return []
     items = tuple(texts)
+    per_line = intel is None
     if intel is None:
         joined = "\n".join(items)
         intel = "%" not in joined and "$" not in joined
@@ -1224,9 +1225,11 @@ def identity_keys(
     for text, slot in zip(items, slots):
         key = (text, slot)
         if key not in decided:
-            if slot == NO_CATALOG_ROW and not _mnemonic_has_rows(conn, text, bool(intel)):
+            # One "$" in a symbol name must not turn a whole Intel file into AT&T.
+            line_intel = "%" not in text and "$" not in text if per_line else bool(intel)
+            if slot == NO_CATALOG_ROW and not _mnemonic_has_rows(conn, text, line_intel):
                 decided[key] = None
-            elif slot and _exact_key_beats_identity(conn, text, bool(intel), slot):
+            elif slot and _exact_key_beats_identity(conn, text, line_intel, slot):
                 # The exact key is the only name the line has: the old matcher
                 # answers it and hover and hint agree on the key's row.
                 decided[key] = None
