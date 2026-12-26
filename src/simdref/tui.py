@@ -1347,7 +1347,10 @@ class SimdrefApp(App):
                         id="ann-input",
                     )
                     yield _AnnSplitter(id="ann-splitter")
-                    yield VerticalScroll(_AnnOutput("", id="ann-output"), id="ann-output-wrap")
+                    # markup=False: "[rax]" is a memory operand, not a style tag.
+                    yield VerticalScroll(
+                        _AnnOutput("", id="ann-output", markup=False), id="ann-output-wrap"
+                    )
         yield Label("", id="status-label")
         yield Label("", id="ann-status")
         yield Footer()
@@ -2645,7 +2648,7 @@ class SimdrefApp(App):
             out = self.query_one("#ann-output", _AnnOutput)
         except Exception:
             return
-        text = str(getattr(out, "renderable", "") or "")
+        text = str(out.content)
         if not text:
             self.notify("Nothing to copy", severity="information", timeout=2)
             return
@@ -2685,6 +2688,7 @@ class SimdrefApp(App):
             docs=_chk("ann-docs", True),
             arch=_sel("ann-arch", "") or None,
             agg=_sel("ann-agg", "avg") or "avg",
+            isa=isa or "auto",
             include_modeled=_chk("ann-modeled", True),
             block=False,
             unknown="mark",
