@@ -633,6 +633,7 @@ class _Catalog:
         self.rv_patterns: dict[str, list[tuple[int, int, int, Row]]] = {}
         self.iform_pools: dict[str, list[Row]] = {}
         self.aliasof: dict[str, str] = {}
+        self.unkeyed_aliases: dict[tuple[str, str], list[Row]] = {}
         self.keyless = False
         from simdref.storage import read_only_db_uri
 
@@ -682,6 +683,12 @@ class _Catalog:
                     meta = _unpack_payload(payload).get("metadata") or {}
                     if meta.get("aliasof"):
                         self.aliasof[db_key] = meta["aliasof"]
+                for row in self.rows:
+                    if row.db_key in self.aliasof and not row.enc_mask:
+                        target = self.aliasof[row.db_key].casefold()
+                        self.unkeyed_aliases.setdefault(
+                            (row.mnemonic.casefold(), target), []
+                        ).append(row)
         finally:
             conn.close()
         if arch == "aarch64":
@@ -1325,8 +1332,7 @@ def _identify_words(probed, results, catalog: _Catalog, arch: str) -> None:
                 result.candidates = sorted(row.db_key for row in picked.values())
             else:
                 result.reason = "no catalog row (fixup placeholder covers a pattern field)"
-            continue
-        if len(rows) == 1:
+        elif len(rows) == 1:
             result.status = "row"
             result.row = rows[0]
         elif not rows:
@@ -1334,6 +1340,12 @@ def _identify_words(probed, results, catalog: _Catalog, arch: str) -> None:
         else:
             result.reason = f"ambiguous: {len(rows)} rows match the encoding"
             result.candidates = [row.db_key for row in rows]
+        # No fixed mask tells LSL (immediate) from UBFM, so its row has no
+        # pattern: the mnemonic of the line and the aliasof link name it.
+        if arch == "aarch64" and result.row and result.row.mnemonic.casefold() != spelling:
+            aliases = catalog.unkeyed_aliases.get((spelling, result.row.form.casefold()), ())
+            if len(aliases) == 1:
+                result.row = aliases[0]
     if arch.startswith("riscv"):
         # The 16-bit xlen ties are the only ones left ambiguous here.
         _rv_xlen_resolve(probed, results, catalog)

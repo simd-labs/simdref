@@ -202,3 +202,43 @@ def test_alias_row_wins_bytes_only_when_named(tmp_path, line, expected):
     (result,) = identify_lines([(line, "25b8c000")], catalog_path=db)
     assert result.status == "row", result.reason
     assert result.row.mnemonic == expected
+
+
+UBFM_FORM = "UBFM (X0, X1, #0, #0)"
+
+
+@needs_mc
+@pytest.mark.parametrize(
+    ("line", "expected"),
+    [
+        ("lsl x0, x1, #3", "LSL"),  # names the alias row that has no pattern
+        ("ubfm x0, x1, #0, #3", "UBFM"),  # names the target row
+        ("ubfx x0, x1, #3, #2", "UBFM"),  # two alias rows carry the name: no pick
+    ],
+)
+def test_line_names_the_alias_row_without_a_pattern(tmp_path, line, expected):
+    def record(mnemonic, form, **fields):
+        return InstructionRecord(
+            mnemonic=mnemonic, form=form, summary="Row.", architecture="arm", isa=["A64"], **fields
+        )
+
+    link = {"aliasof": UBFM_FORM}
+    rows = [
+        record("UBFM", UBFM_FORM, enc_bits=32, enc_mask=0xFFC00000, enc_match=0xD3400000),
+        record("LSL", "LSL (X0, X1, #0)", metadata=link),
+        record("UBFX", "UBFX (X0, X1, #0, #1)", metadata=link),
+        record("UBFX", "UBFX (X0, X1, #0, #2)", metadata=link),
+    ]
+    db = tmp_path / "catalog.db"
+    build_sqlite(
+        Catalog(
+            intrinsics=[],
+            instructions=rows,
+            sources=[SourceVersion(source="t", version="t", fetched_at="2025", url="t://")],
+            generated_at="2025",
+        ),
+        db,
+    )
+    (result,) = identify_lines([(line, None)], catalog_path=db)
+    assert result.status == "row", result.reason
+    assert result.row.mnemonic == expected
