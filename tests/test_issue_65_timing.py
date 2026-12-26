@@ -336,3 +336,16 @@ def test_one_source_register_ignores_the_destination():
     same = annotate_mod._one_source_register
     assert same("%xmm1, %xmm1, %xmm0") and same("xmm0, xmm1, xmm1") and same("k1{k2}, zmm3, zmm3")
     assert not same("%xmm1, %xmm0, %xmm0") and not same("xmm0, xmm0, xmm1")
+
+
+def test_a_row_is_formatted_once_for_each_operand_case(monkeypatch):
+    calls = []
+    real = annotate_mod._row_fields
+    monkeypatch.setattr(annotate_mod, "_row_fields", lambda *a: calls.append(1) or real(*a))
+    monkeypatch.setattr(annotate_mod, "identity_keys", lambda texts, *_, **__: ["k"] * len(texts))
+    monkeypatch.setattr(annotate_mod, "load_instruction_from_db", lambda *_: XOR_R32_R32_SKX)
+    lines = ["\txor %eax,%eax\n", "\txor %ebx,%eax\n"] * 3
+    opts = AnnotateOptions(arch="SKX", isa="x86", fmt="json", docs=False)
+    records = json.loads("".join(annotate_stream(lines, opts=opts, conn=_FakeConn())))
+    assert [rec["latency"] for rec in records] == [0.0, 1.0] * 3
+    assert len(calls) == 2

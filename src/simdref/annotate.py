@@ -1635,6 +1635,65 @@ def _append_row(raw: str, row: str, summary: str = "") -> str:
     return f"{head.rstrip()}   # {row}"
 
 
+def _row_fields(record: InstructionRecord, opts: AnnotateOptions) -> dict[str, Any]:
+    """The JSON fields of a row, its annotation text among them."""
+    # One aggregate per record: format_annotation and the fields below read
+    # the same summary.
+    summary = (
+        aggregate_perf(record, mode=opts.agg, include_modeled=opts.include_modeled)
+        if opts.arch is None
+        else None
+    )
+    annotation = format_annotation(
+        record,
+        performance=opts.performance,
+        docs=opts.docs,
+        arch=opts.arch,
+        agg=opts.agg,
+        include_modeled=opts.include_modeled,
+        perf_summary=summary,
+    )
+    if opts.arch is not None:
+        lat_val, cpi_val, _ = arch_perf(record, opts.arch)
+        lat_val = arch_latency(record, opts.arch)
+        archs_used: list[str] = [opts.arch] if (opts.arch in (record.arch_details or {})) else []
+    else:
+        lat_val, cpi_val = summary.latency, summary.cpi
+        archs_used = list(summary.archs_used)
+    fields: dict[str, Any] = {
+        "summary": record.summary,
+        "annotation": annotation,
+        "latency": lat_val,
+        "cpi": cpi_val,
+        "ports": collect_ports(record, arch=opts.arch, archs_used=archs_used),
+    }
+    if opts.arch is not None:
+        lat_range = arch_latency_range(record, opts.arch)
+        if lat_range is not None:
+            # "latency" keeps the max; the stored min-max range rides beside it.
+            fields["latency_min"], fields["latency_max"] = lat_range
+        cpi_range = arch_cpi_range(record, opts.arch)
+        if cpi_range is not None:
+            fields["cpi_min"], fields["cpi_max"] = cpi_range
+        register, store_forward = _latency_split(record, opts.arch)
+        if register is not None:
+            fields["latency_register"] = register
+        if store_forward:
+            fields["latency_store_forward"] = True
+        # A single core is pinned, so its uop count is well defined. In the
+        # aggregate case the count differs per core and both fields stay out.
+        uops_val, microcoded_val = _uops_for(
+            (record.arch_details or {}).get(opts.arch) or {},
+            opts.arch,
+            perf.record_iclass(record),
+        )
+        if uops_val is not None:
+            fields["uops"] = uops_val
+        if microcoded_val is not None:
+            fields["microcoded"] = microcoded_val
+    return fields
+
+
 def _annotate_instruction(
     parsed: AsmLine,
     opts: AnnotateOptions,
@@ -1644,7 +1703,7 @@ def _annotate_instruction(
     identity_key: str | None = None,
     line_isa: str | None = None,
     line_number: int | None = None,
-    identity_cache: dict[str, tuple[InstructionRecord, PerfSummary | None]] | None = None,
+    identity_cache: dict[tuple[str, bool], tuple[InstructionRecord, dict[str, Any]]] | None = None,
     foreign: bool = False,
 ) -> tuple[str, dict[str, Any] | None]:
     """Return the rendered output line and an optional JSON record.
@@ -1699,17 +1758,13 @@ def _annotate_instruction(
         return _append_row(parsed.raw, f"{parsed.mnemonic}: no measured row"), no_row
     # Byte identity wins over the form pick: the record is what the line
     # assembles to, and an empty row keeps the old pick unchanged. The perf
-    # input repeats a few hundred keys over thousands of lines, so the load
-    # and the aggregate are cached per key within one stream.
-    record: InstructionRecord | None = None
-    summary: PerfSummary | None = None
-    cached = (
-        identity_cache.get(identity_key) if (identity_key and identity_cache is not None) else None
-    )
-    if cached is not None:
-        record, summary = cached
-    else:
-        record = load_instruction_from_db(conn, identity_key) if identity_key else None
+    # input repeats a few hundred keys over thousands of lines, so the row is
+    # loaded and formatted once per key within one stream.
+    same_register = _one_source_register(parsed.operands)
+    cache_key = (identity_key, same_register) if identity_key else None
+    record, fields = (identity_cache or {}).get(cache_key, (None, None))
+    if record is None and identity_key:
+        record = load_instruction_from_db(conn, identity_key)
     if record is not None:
         if stats is not None:
             stats["recognized"] = stats.get("recognized", 0) + 1
@@ -1765,72 +1820,17 @@ def _annotate_instruction(
     if not (opts.performance or opts.docs):
         return parsed.raw, None
 
-    same_register = _one_source_register(parsed.operands)
-    if same_register:
-        same = {c: perf.same_register_details(d) for c, d in (record.arch_details or {}).items()}
-        record, summary = replace(record, arch_details=same), None
+    if fields is None:
+        if same_register:
+            details = record.arch_details or {}
+            same = {core: perf.same_register_details(row) for core, row in details.items()}
+            record = replace(record, arch_details=same)
+        fields = _row_fields(record, opts)
+        if cache_key and identity_cache is not None:
+            identity_cache[cache_key] = (record, fields)
+    annotation = fields["annotation"]
 
-    # One aggregate per record: format_annotation and the JSON fields below
-    # read the same summary (perf gate: this ran twice per line).
-    if summary is None:
-        summary = (
-            aggregate_perf(record, mode=opts.agg, include_modeled=opts.include_modeled)
-            if opts.arch is None
-            else None
-        )
-        if identity_key and identity_cache is not None and not same_register:
-            identity_cache[identity_key] = (record, summary)
-    annotation = format_annotation(
-        record,
-        performance=opts.performance,
-        docs=opts.docs,
-        arch=opts.arch,
-        agg=opts.agg,
-        include_modeled=opts.include_modeled,
-        perf_summary=summary,
-    )
-    if opts.arch is not None:
-        lat_val, cpi_val, _ = arch_perf(record, opts.arch)
-        lat_val = arch_latency(record, opts.arch)
-        archs_used: list[str] = [opts.arch] if (opts.arch in (record.arch_details or {})) else []
-    else:
-        lat_val, cpi_val = summary.latency, summary.cpi
-        archs_used = list(summary.archs_used)
-    ports_val = collect_ports(record, arch=opts.arch, archs_used=archs_used)
-
-    json_record: dict[str, Any] = {
-        "mnemonic": parsed.mnemonic,
-        "known": True,
-        "summary": record.summary,
-        "annotation": annotation,
-        "latency": lat_val,
-        "cpi": cpi_val,
-        "ports": ports_val,
-    }
-    if opts.arch is not None:
-        lat_range = arch_latency_range(record, opts.arch)
-        if lat_range is not None:
-            # "latency" keeps the max; the stored min-max range rides beside it.
-            json_record["latency_min"], json_record["latency_max"] = lat_range
-        cpi_range = arch_cpi_range(record, opts.arch)
-        if cpi_range is not None:
-            json_record["cpi_min"], json_record["cpi_max"] = cpi_range
-        register, store_forward = _latency_split(record, opts.arch)
-        if register is not None:
-            json_record["latency_register"] = register
-        if store_forward:
-            json_record["latency_store_forward"] = True
-        # A single core is pinned, so its uop count is well defined. In the
-        # aggregate case the count differs per core and both fields stay out.
-        uops_val, microcoded_val = _uops_for(
-            (record.arch_details or {}).get(opts.arch) or {},
-            opts.arch,
-            perf.record_iclass(record),
-        )
-        if uops_val is not None:
-            json_record["uops"] = uops_val
-        if microcoded_val is not None:
-            json_record["microcoded"] = microcoded_val
+    json_record: dict[str, Any] = {"mnemonic": parsed.mnemonic, "known": True, **fields}
     if parsed.address is not None:
         json_record["address"] = f"0x{parsed.address:x}"
     if parsed.source_file:
@@ -1871,7 +1871,7 @@ def annotate_stream(
     pending_src_file: str | None = None
     pending_src_line: int | None = None
     lookup_cache: dict[tuple[str, str | None], list[InstructionRecord]] = {}
-    identity_cache: dict[str, tuple[InstructionRecord, PerfSummary | None]] = {}
+    identity_cache: dict[tuple[str, bool], tuple[InstructionRecord, dict[str, Any]]] = {}
     arch_out: list[str] = []
 
     stripped = [line.rstrip("\n") for line in lines]
