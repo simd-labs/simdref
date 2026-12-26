@@ -2491,7 +2491,21 @@ def export_command(
 
 
 def main() -> int:
-    """CLI entry point — dispatches to subcommand or smart lookup."""
+    """CLI entry point. A closed output pipe (``isa ... | head``) gives exit status 1."""
+    try:
+        try:
+            return _main()
+        finally:
+            sys.stdout.flush()
+    except BrokenPipeError:
+        # The flush at interpreter exit must not hit the closed pipe again.
+        # https://docs.python.org/3/library/signal.html#note-on-sigpipe
+        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+        sys.exit(1)
+
+
+def _main() -> int:
+    """Dispatch to a subcommand or to the smart lookup."""
     global SHOW_FP16_ISAS
     argv = sys.argv[1:]
     if any(arg in ("--version", "-V") for arg in argv):
