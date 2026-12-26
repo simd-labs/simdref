@@ -415,12 +415,10 @@ class LspEndToEndTests(unittest.TestCase):
             ["Add Packed Single Precision Floating-Point Values."],
         )
         # "adc eax, ebx ; j, k" parses as 3 operands in a .s file even when the client
-        # sends languageId "nasm": the 3-operand form label differs from the 2-operand one.
+        # sends languageId "nasm".
         self.server.open(uri, "nasm", "adc eax, ebx ; j, k\n")
         # The 3-operand x86 form that names a 32-bit register, not the first ARM row.
-        self.assertEqual(
-            self.server.hints(uri)[0]["label"], "Add with carry 32-bit integer operands."
-        )
+        self.assertIn("ADC (R32, M32, R32)", self.server.hover(uri, 0, 1)["contents"]["value"])
 
     def test_asm_semicolon_comment_in_dot_nasm_file(self):
         uri = "file:///tmp/simdref_lsp_test.nasm"
@@ -428,14 +426,14 @@ class LspEndToEndTests(unittest.TestCase):
         hints = self.server.hints(uri)
         self.assertEqual([h["position"]["line"] for h in hints], [0])
         # With ";" a comment the line is the 2-operand form, not the 4-operand parse.
-        self.assertEqual(hints[0]["label"], "Add With Carry.")
+        self.assertIn("ADC (R32, R32)", self.server.hover(uri, 0, 1)["contents"]["value"])
 
     def test_asm_semicolon_comment_from_language_id_masm(self):
         uri = "file:///tmp/simdref_lsp_test.txt"
         self.server.open(uri, "masm", "adc eax, ebx ; j, k\n")
         hints = self.server.hints(uri)
         self.assertEqual([h["position"]["line"] for h in hints], [0])
-        self.assertEqual(hints[0]["label"], "Add With Carry.")
+        self.assertIn("ADC (R32, R32)", self.server.hover(uri, 0, 1)["contents"]["value"])
 
     def test_hint_avx512_mask_and_broadcast_operands(self):
         uri = "file:///tmp/simdref_lsp_test_zmm.s"

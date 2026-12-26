@@ -130,7 +130,8 @@ def _summary_too_terse(summary: str, mnemonic: str) -> bool:
 def _summary_prefix(mnemonic: str, operand_details: list[dict[str, str]], summary: str) -> str:
     upper = mnemonic.upper()
     lowered = summary.casefold()
-    has_mask_operand = any(op.get("xtype") == "i1" for op in operand_details)
+    # A compare writes its mask operand, a write mask is read.
+    has_mask_operand = any(op.get("xtype") == "i1" and op.get("r") == "1" for op in operand_details)
     if (
         upper.endswith("_Z")
         and "zero-mask" not in lowered
@@ -255,13 +256,14 @@ def _verb_for_mnemonic(mnemonic: str, architecture: str = "x86") -> str:
     ]:
         if core.startswith(key):
             return verb
-    return core.replace("_", " ").title()
+    return ""
 
 
 def _generated_instruction_summary(
     mnemonic: str, operand_details: list[dict[str, str]], architecture: str = "x86"
 ) -> str:
-    return f"{_verb_for_mnemonic(mnemonic, architecture=architecture)} {_shared_operand_phrase(operand_details)}".strip()
+    verb = _verb_for_mnemonic(mnemonic, architecture) or mnemonic.replace("_", " ").title()
+    return f"{verb} {_shared_operand_phrase(operand_details)}"
 
 
 # Mixed-case Intel terms of art that stay joined; they are not dropped-space typos.
@@ -285,16 +287,34 @@ def _split_summary_camel_seams(text: str) -> str:
     )
 
 
+# uops.info gives these mnemonics no summary, or one word for all shifts. The
+# titles are those of the Intel SDM.
+_SDM_TITLES = {
+    "SHL": "Shift Left",
+    "SHR": "Shift Right",
+    "SAR": "Shift Arithmetic Right",
+    "ROL": "Rotate Left",
+    "ROR": "Rotate Right",
+    "PREFETCHNTA": "Prefetch Data Into Caches",
+    "PREFETCHT0": "Prefetch Data Into Caches",
+    "PREFETCHT1": "Prefetch Data Into Caches",
+    "PREFETCHT2": "Prefetch Data Into Caches",
+}
+
+
 def _instruction_summary(
     mnemonic: str,
     raw_summary: str,
     operand_details: list[dict[str, str]],
     architecture: str = "x86",
 ) -> str:
+    raw_summary = _SDM_TITLES.get(mnemonic.upper(), raw_summary)
     base = _split_summary_camel_seams(raw_summary.strip().strip("."))
     prefix = _summary_prefix(mnemonic, operand_details, base)
     if not _summary_too_terse(base, mnemonic):
         return f"{prefix}{base}".strip() + "."
+    if base and not _verb_for_mnemonic(mnemonic, architecture):
+        return f"{prefix}{base}."
     return f"{prefix}{_generated_instruction_summary(mnemonic, operand_details, architecture=architecture)}.".strip()
 
 
@@ -1113,6 +1133,17 @@ def _normalize_uops_form(form: str) -> str:
     return f"{head}{sep}{tail}".strip()
 
 
+def _set_uops_summaries(records: list[InstructionRecord]) -> None:
+    """Fill the summaries. A row without a title takes the one of its mnemonic."""
+    titles: dict[str, str] = {}
+    for record in records:
+        if title := record.metadata.get("uops_summary"):
+            titles.setdefault(record.mnemonic.casefold(), title)
+    for record in records:
+        title = record.metadata.get("uops_summary") or titles.get(record.mnemonic.casefold(), "")
+        record.summary = _instruction_summary(record.mnemonic, title, record.operand_details)
+
+
 def _parse_uops_xml_keyed(source: str | Path) -> tuple[list[InstructionRecord], dict[int, str]]:
     """Parse the uops.info XML into rows.
 
@@ -1214,9 +1245,7 @@ def _parse_uops_xml_keyed(source: str | Path) -> tuple[list[InstructionRecord], 
         record = InstructionRecord(
             mnemonic=mnemonic,
             form=form,
-            summary=_instruction_summary(
-                mnemonic, raw_summary, operand_details, architecture="x86"
-            ),
+            summary="",
             architecture="x86",
             isa=isa,
             operand_details=operand_details,
@@ -1268,6 +1297,7 @@ def _parse_uops_xml_keyed(source: str | Path) -> tuple[list[InstructionRecord], 
             records.append(replace(record, form=candidate))
             for node_index in node_indices:
                 assignments[node_index] = candidate_key
+    _set_uops_summaries(records)
     return records, assignments
 
 

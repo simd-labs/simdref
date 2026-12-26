@@ -226,6 +226,41 @@ class SearchTests(unittest.TestCase):
         self.assertTrue(any("Loading Arm ACLE fixture" in msg for msg in messages))
         self.assertTrue(any("Loading Arm A64" in msg for msg in messages))
 
+    def test_row_without_a_title_takes_the_one_of_its_mnemonic(self):
+        records = parse_uops_xml(
+            '<root><instruction asm="LZCNT" string="LZCNT_EVEX (R64, R64)"/>'
+            '<instruction asm="LZCNT" string="LZCNT (R64, R64)" '
+            'summary="Count the Number of Leading Zero Bits"/></root>'
+        )
+        self.assertEqual(
+            {record.summary for record in records}, {"Count the Number of Leading Zero Bits."}
+        )
+
+    def test_summary_does_not_repeat_the_mnemonic(self):
+        operands = [
+            {"type": "reg", "width": "64", "xtype": "i64", "r": "1", "w": "1"},
+            {"type": "imm", "width": "8", "xtype": "i8", "r": "1"},
+        ]
+        for mnemonic, raw, expected in (
+            ("SHL", "Shift", "Shift Left."),
+            ("SAR", "", "Shift Arithmetic Right."),
+            ("PREFETCHT0", "", "Prefetch Data Into Caches."),
+            ("JMP", "Jump", "Jump."),
+            ("FADD", "Add", "Add."),
+        ):
+            self.assertEqual(_instruction_summary(mnemonic, raw, operands), expected)
+
+    def test_masked_summary_needs_a_mask_that_is_read(self):
+        compare = [
+            {"type": "reg", "width": "64", "xtype": "i1", "w": "1"},
+            {"type": "reg", "width": "512", "xtype": "f32", "r": "1"},
+            {"type": "reg", "width": "512", "xtype": "f32", "r": "1"},
+        ]
+        title = "Compare Packed Single Precision Floating-Point Values"
+        self.assertEqual(_instruction_summary("VCMPPS", title, compare), f"{title}.")
+        masked = [compare[0], {"type": "reg", "width": "64", "xtype": "i1", "r": "1"}, *compare[1:]]
+        self.assertEqual(_instruction_summary("VCMPPS", title, masked), f"Masked {title}.")
+
     def test_masked_summary_prefix(self):
         summary = _instruction_summary(
             "VADDPS",
