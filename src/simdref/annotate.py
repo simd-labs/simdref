@@ -13,7 +13,7 @@ import re
 import sqlite3
 import statistics
 import string
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import Enum
 from typing import Any, Iterable, Iterator
 
@@ -836,6 +836,15 @@ def _split_operands(operands: str) -> list[str]:
     if tail:
         parts.append(tail)
     return parts
+
+
+def _one_source_register(operands: str) -> bool:
+    """Whether the line names one register in both sources (``vpxor %xmm1, %xmm1, %xmm0``)."""
+    parts = [part.split("{")[0].strip() for part in _split_operands(operands)]
+    if len(parts) == 3:
+        # The destination is last in AT&T and first in Intel syntax.
+        parts = parts[:2] if "%" in operands else parts[1:]
+    return len(parts) == 2 and parts[0] == parts[1]
 
 
 def _imm_kind(value: int) -> str:
@@ -1734,6 +1743,11 @@ def _annotate_instruction(
     if not (opts.performance or opts.docs):
         return parsed.raw, None
 
+    same_register = _one_source_register(parsed.operands)
+    if same_register:
+        same = {c: perf.same_register_details(d) for c, d in (record.arch_details or {}).items()}
+        record, summary = replace(record, arch_details=same), None
+
     # One aggregate per record: format_annotation and the JSON fields below
     # read the same summary (perf gate: this ran twice per line).
     if summary is None:
@@ -1742,7 +1756,7 @@ def _annotate_instruction(
             if opts.arch is None
             else None
         )
-        if identity_key and identity_cache is not None and record is not None:
+        if identity_key and identity_cache is not None and not same_register:
             identity_cache[identity_key] = (record, summary)
     annotation = format_annotation(
         record,

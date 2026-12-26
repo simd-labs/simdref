@@ -221,6 +221,26 @@ def latency_split(
     return (register if 0 <= register < float(bounds[1]) else None), False
 
 
+def same_register_details(details: dict[str, Any]) -> dict[str, Any]:
+    """The row for a line that names one register in both sources (``xor eax, eax``).
+
+    uops.info times that case apart in the ``*_same_reg`` fields. A zero idiom
+    has no port there, so the ports of the normal case are dropped.
+    """
+
+    def pick(row: dict[str, Any]) -> dict[str, Any]:
+        same = {k.removesuffix("_same_reg"): v for k, v in row.items() if k.endswith("_same_reg")}
+        return row | same
+
+    measurement = details.get("measurement") or {}
+    if "uops_same_reg" in measurement:
+        measurement = {k: v for k, v in measurement.items() if k not in ("ports", "TP_ports")}
+    return details | {
+        "latencies": [pick(lat) for lat in details.get("latencies") or []],
+        "measurement": pick(measurement),
+    }
+
+
 def best_numeric(values: list[str]) -> str:
     """Return the smallest numeric string from *values*, or ``"-"`` if empty.
 

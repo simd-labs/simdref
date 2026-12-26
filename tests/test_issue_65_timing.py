@@ -254,3 +254,36 @@ def test_latency_path_text_is_replaced_on_a_rerun():
             record, performance=True, docs=False, arch="ZEN4", agg="avg", include_modeled=False
         )
         assert _append_row(f"\tinsn   # {row}", "new") == "\tinsn   # new"
+
+
+# XOR (R32, R32) on SKX: uops.info times "xor eax, eax" apart in *_same_reg.
+XOR_R32_R32_SKX = _record(
+    "XOR (R32, R32)",
+    [_reg(1, w=True), _reg(2)],
+    "SKX",
+    [
+        {"start_op": "1", "target_op": "1", "cycles": "1", "cycles_same_reg": "0"},
+        {"start_op": "2", "target_op": "1", "cycles": "1", "cycles_same_reg": "0"},
+    ],
+    measurement={
+        "TP_loop": "0.25",
+        "TP_loop_same_reg": "0.20",
+        "uops": "1",
+        "uops_same_reg": "0",
+        "ports": "1*p0156",
+    },
+)
+
+
+def test_zero_idiom_uses_the_same_register_timing(monkeypatch):
+    rec = _annotate_json(monkeypatch, XOR_R32_R32_SKX, "xor %eax,%eax", "SKX")
+    assert (rec["latency"], rec["cpi"], rec["uops"], rec["ports"]) == (0.0, 0.2, 0, None)
+    rec = _annotate_json(monkeypatch, XOR_R32_R32_SKX, "xor %ebx,%eax", "SKX")
+    assert (rec["latency"], rec["cpi"], rec["uops"]) == (1.0, 0.25, 1)
+    assert rec["ports"] == ["1*p0156"]
+
+
+def test_one_source_register_ignores_the_destination():
+    same = annotate_mod._one_source_register
+    assert same("%xmm1, %xmm1, %xmm0") and same("xmm0, xmm1, xmm1") and same("k1{k2}, zmm3, zmm3")
+    assert not same("%xmm1, %xmm0, %xmm0") and not same("xmm0, xmm0, xmm1")
