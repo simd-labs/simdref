@@ -122,15 +122,17 @@ See above. All rows carry `source_kind="measured"`.
 - Refresh: `python -m simdref.perf_sources.arm_swopt refresh RAWDIR` with RAWDIR holding the PDFs under the file names in the module's `CPUS` table.
 - License: no licence grant found; used under the removal-request policy in the README. Notice text (Non-Confidential Proprietary Notice): "This document is protected by copyright and other related rights and the practice or implementation of the information contained in this document may be protected by one or more patents or pending patent applications. No part of this document may be reproduced in any form by any means without the express prior written permission of Arm. No license, express or implied, by estoppel or otherwise to any intellectual property rights is granted by this document unless specifically stated."
 
-### LLVM scheduling models: llvm-exegesis, llvm-mc, llvm-mca (AArch64, RISC-V, modeled)
+### LLVM scheduling models: llvm-mc, llvm-mca (AArch64, RISC-V, modeled)
 
-- Binaries: `llvm-exegesis`, `llvm-mc`, `llvm-mca`, LLVM 18+.
+- Binaries: `llvm-mc`, `llvm-mca`, LLVM 18+.
 - Driver: `src/simdref/perf_sources/llvm_scheduling.py`, three steps per canonical core:
-  1. `llvm-exegesis --benchmark-phase=prepare-and-assemble-snippet` walks LLVM's target-instruction table, gives one YAML document per schedulable opcode with an `assembled_snippet` hex stream.
-  1. Frequency-counting fixed-width chunks at natural ISA alignment finds the instruction bytes. No regex, no asm synthesis.
-  1. `llvm-mc --disassemble` turns bytes into canonical assembly. `llvm-mca --instruction-tables=full --json` measures `Latency`, `RThroughput` per line. Join key: the assembly mnemonic.
-- Runtime: ~3 subprocess calls per core (60 total) instead of tens of thousands of one-snippet calls.
-- Cache: intermediate artifacts in `vendor/perf-cache/<triple>/<cpu>/{exegesis.yaml, disassembly.s, mca.json}`. Same-host reruns short-circuit.
+  1. Each catalog form gives encodings of itself: each vector length and element size, equal and distinct registers, and random operand bits.
+  1. `llvm-mc --disassemble` turns the encodings into assembly for the core.
+  1. `llvm-mca --instruction-tables=full --json` gives `Latency`, `RThroughput` per line. Join key: the catalog form.
+- Ranges: when the encodings of an AArch64 form have different timings, the form shows `min-max`. `fdiv v0.2d` and `fdiv v0.2s` are one form, so Neoverse V2 shows `lat=10.0-15.0c`. JSON `latency` and `cpi` hold the slowest value. The row has no uops or ports that differ between encodings.
+- Limits: RVV rows hold for LMUL 1 at SEW 64. A line can spell an alias by its base name, and it then shows the base row. `madd x0, x1, x2, xzr` shows the `madd` row, and `mul` is faster.
+- Arm guide rows: a guide row attaches only to the forms whose `llvm-mca` timing equals the guide timing. The guides list one mnemonic in several groups, and a group does not name its forms.
+- Disagreement: when the guide and `llvm-mca` give different timings, the form keeps the `llvm-mca` value and the label says `modeled (llvm-mca)`. On Neoverse N2, scalar `frecps` shows 2 cycles from LLVM where the guide has 4.
 - Coverage: 17 AArch64 cores (Cortex-A72/76/78, Cortex-X1/X2, Neoverse-N1/N2/E1/V1/V2/V3/V3AE, Apple M1/M2, A64FX, ThunderX2), 7 RISC-V cores (SiFive U74/X280/P400/P600, XiangShan C908/C910, SpacemiT X60).
 - License: Apache-2.0 with LLVM exception.
 - `simdref build` uses the `simdref[ingest]` extra. It aborts with an install hint when an LLVM binary is missing. `simdref update` fetches the pre-built release catalog, needs no LLVM.
@@ -143,6 +145,6 @@ No public upstream publishes per-mnemonic measured RVV latency or throughput. `c
 
 1. Edit `src/simdref/ingest_sources.py` candidate-URL lists when upstreams move.
 1. `python -m simdref update` downloads the pre-built release catalog.
-1. `python -m simdref build` rebuilds from live sources. It uses the `simdref[ingest]` extra, and `llvm-exegesis`, `llvm-mc`, `llvm-mca` on PATH.
+1. `python -m simdref build` rebuilds from live sources. It uses the `simdref[ingest]` extra, and `llvm-mc`, `llvm-mca` on PATH.
 1. `python tools/audit_coverage.py fetch` re-runs extraction, compares against the fresh catalog, rewrites `docs/coverage/summary.json`.
 1. Commit the updated summary. `tests/test_coverage_parity.py` obeys the floors in `docs/coverage/thresholds.toml` on each CI run.

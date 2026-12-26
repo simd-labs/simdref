@@ -2,8 +2,8 @@
 
 Public surface:
 
-- :func:`ingest_llvm_mca` — drives the llvm-exegesis → llvm-mc →
-  llvm-mca pipeline per canonical core and returns modeled
+- :func:`ingest_llvm_mca` — drives the llvm-mc → llvm-mca pipeline
+  per canonical core and returns modeled
   :class:`PerfRow` s.
 - :func:`collect_core_schedule` — lower-level single-core entry point.
 - :func:`merge_perf_rows` — attaches produced rows to an existing catalog.

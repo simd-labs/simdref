@@ -2,9 +2,8 @@
 
 from __future__ import annotations
 
-import json
+import shutil
 import unittest
-from pathlib import Path
 from unittest import mock
 
 from simdref.models import InstructionRecord
@@ -13,6 +12,7 @@ from simdref.perf_sources import (
     PerfRow,
     canonical_core_id,
     core_architecture,
+    llvm_scheduling,
     merge_perf_rows,
     parse_llvm_mca_json,
 )
@@ -20,12 +20,17 @@ from simdref.perf_sources.cores import CoreSpec
 from simdref.perf_sources.llvm_mca import LLVMMcaError
 from simdref.perf_sources.llvm_scheduling import (
     LLVMSchedulingError,
-    _build_perf_rows,
-    _extract_repeated_chunks,
-    _filter_disassembly,
-    _parse_exegesis_yaml,
-    build_byte_lines,
+    _rows_by_asm,
     collect_core_schedule,
+)
+
+_LLVM_BIN = next(
+    (
+        {tool: tool + suffix for tool in ("llvm-mc", "llvm-mca")}
+        for suffix in ("-23", "-24", "")
+        if shutil.which("llvm-mc" + suffix) and shutil.which("llvm-mca" + suffix)
+    ),
+    None,
 )
 
 
@@ -192,65 +197,16 @@ class LLVMMcaParseTests(unittest.TestCase):
 
 
 class LLVMSchedulingTests(unittest.TestCase):
-    """Tests the structured exegesis → mc → mca pipeline."""
+    """Tests the catalog encoding → mc → mca pipeline."""
 
     def _core(self, canonical: str = "neoverse-n1") -> CoreSpec:
         return next(c for c in CANONICAL_CORES if c.canonical_id == canonical)
 
-    def test_parse_exegesis_yaml_extracts_opcode_and_snippet(self):
-        yaml_text = (
-            "---\n"
-            "key:\n"
-            "  instructions:\n"
-            "    - 'FADDv4f32 Q0 Q1 Q2'\n"
-            "assembled_snippet: AABBCCDDDEADBEEFDEADBEEFDEADBEEFDEADBEEFCAFEBABE\n"
-            "...\n"
-        )
-        entries = _parse_exegesis_yaml(yaml_text)
-        self.assertEqual(len(entries), 1)
-        self.assertEqual(entries[0]["opcode"], "FADDv4f32")
-        self.assertIn("DEADBEEF", entries[0]["snippet"])
+    def _rows(self, payload: dict, asm_lines: list[str]) -> list[PerfRow]:
+        payload["CodeRegions"][0]["Instructions"] = asm_lines
+        return list(_rows_by_asm(payload, core=self._core(), mca_version="22.1.3").values())
 
-    def test_build_byte_lines_extracts_opcode_from_entries(self):
-        entries = [
-            {
-                "opcode": "FADDv4f32",
-                "snippet": "AABBCCDD" + "DEADBEEF" * 4 + "CAFEBABE",
-            }
-        ]
-        lines = build_byte_lines(entries, "aarch64")
-        self.assertEqual(lines, ["0xDE 0xAD 0xBE 0xEF"])
-
-    def test_extract_repeated_chunks_consecutive(self):
-        snippet = "AABBCCDD" + "DEADBEEF" * 4 + "CAFEBABE"
-        chunks = {c.hex().upper() for c in _extract_repeated_chunks(snippet, "aarch64")}
-        self.assertIn("DEADBEEF", chunks)
-
-    def test_extract_repeated_chunks_alternating_dep_breaker(self):
-        # Prologue + (target, breaker) × 4 + epilogue. Neither pattern
-        # repeats *consecutively* but both repeat by total count.
-        snippet = "EA0F1FFC05008052" + ("AA0C014E" + "4C2D010E") * 4 + "EA0741FCC0035FD6"
-        chunks = {c.hex().upper() for c in _extract_repeated_chunks(snippet, "aarch64")}
-        self.assertIn("AA0C014E", chunks)  # dup v10.16b, w5 (target)
-        self.assertIn("4C2D010E", chunks)  # smov w12, v10.b[0] (breaker)
-
-    def test_extract_repeated_chunks_riscv(self):
-        snippet = "57730018" + "D79B734F" * 4 + "8280"
-        chunks = {c.hex().upper() for c in _extract_repeated_chunks(snippet, "riscv")}
-        self.assertIn("D79B734F", chunks)
-
-    def test_extract_repeated_chunks_empty_when_nothing_repeats(self):
-        self.assertEqual(_extract_repeated_chunks("AABBCCDD", "aarch64"), [])
-
-    def test_filter_disassembly_drops_directives_and_comments(self):
-        raw = "\t.text\n\tfadd\tv0.4s, v1.4s, v2.4s\n\t# comment\n\tadd\tx0, x1, x2\n"
-        filtered = _filter_disassembly(raw)
-        self.assertIn("fadd", filtered)
-        self.assertIn("add", filtered)
-        self.assertNotIn(".text", filtered)
-        self.assertNotIn("# comment", filtered)
-
-    def test_build_perf_rows_joins_asm_and_info(self):
+    def test_rows_by_asm_joins_asm_and_info(self):
         payload = {
             "CodeRegions": [
                 {
@@ -269,18 +225,18 @@ class LLVMSchedulingTests(unittest.TestCase):
             "\tadd\tx0, x1, x2",
             "\tfmla\tv0.4s, v1.4s, v2.4s",
         ]
-        rows = _build_perf_rows(payload, asm_lines, core=self._core(), mca_version="22.1.3")
+        rows = self._rows(payload, asm_lines)
         self.assertEqual(len(rows), 3)
         mnemonics = {row.mnemonic for row in rows}
-        self.assertEqual(mnemonics, {"FADD", "ADD", "FMLA"})
-        fadd = next(r for r in rows if r.mnemonic == "FADD")
+        self.assertEqual(mnemonics, {"fadd", "add", "fmla"})
+        fadd = next(r for r in rows if r.mnemonic == "fadd")
         self.assertEqual(fadd.latency, "2")
         self.assertEqual(fadd.cpi, "0.5")
         self.assertEqual(fadd.core, "neoverse-n1")
         self.assertEqual(fadd.source_kind, "modeled")
         self.assertEqual(fadd.architecture, "arm")
 
-    def test_build_perf_rows_populates_uops_ports_and_kind(self):
+    def test_rows_by_asm_populates_uops_ports_and_kind(self):
         payload = {
             "TargetInfo": {
                 "Resources": [
@@ -325,18 +281,18 @@ class LLVMSchedulingTests(unittest.TestCase):
             "\tfadd\tv0.4s, v1.4s, v2.4s",
             "\tldr\tq0, [x1]",
         ]
-        rows = _build_perf_rows(payload, asm_lines, core=self._core(), mca_version="22.1.3")
+        rows = self._rows(payload, asm_lines)
         self.assertEqual(len(rows), 2)
-        fadd = next(r for r in rows if r.mnemonic == "FADD")
+        fadd = next(r for r in rows if r.mnemonic == "fadd")
         self.assertEqual(fadd.extra_measurement["uops"], "1")
         self.assertEqual(fadd.extra_measurement["ports"], "0.50*V0 0.50*V1")
         self.assertNotIn("kind", fadd.extra_measurement)
-        ldr = next(r for r in rows if r.mnemonic == "LDR")
+        ldr = next(r for r in rows if r.mnemonic == "ldr")
         self.assertEqual(ldr.extra_measurement["uops"], "2")
         self.assertEqual(ldr.extra_measurement["ports"], "1.00*L01")
         self.assertEqual(ldr.extra_measurement["kind"], "load")
 
-    def test_build_perf_rows_risc_v_passes_through_resource_names(self):
+    def test_rows_by_asm_risc_v_passes_through_resource_names(self):
         payload = {
             "TargetInfo": {"Resources": ["SiFive7ALU"]},
             "CodeRegions": [
@@ -354,15 +310,10 @@ class LLVMSchedulingTests(unittest.TestCase):
                 }
             ],
         }
-        rows = _build_perf_rows(
-            payload,
-            ["\tadd\tx1, x1, x2"],
-            core=self._core(),
-            mca_version="22",
-        )
+        rows = self._rows(payload, ["\tadd\tx1, x1, x2"])
         self.assertEqual(rows[0].extra_measurement["ports"], "1.00*SiFive7ALU")
 
-    def test_build_perf_rows_normalises_sub_unit_resource_names(self):
+    def test_rows_by_asm_normalises_sub_unit_resource_names(self):
         # llvm-mca encodes sub-units of a replicated resource with
         # non-printable suffix bytes (``N1UnitD.\x00``); these must
         # become ``D0`` / ``D1`` so the port column stays readable.
@@ -389,15 +340,10 @@ class LLVMSchedulingTests(unittest.TestCase):
                 }
             ],
         }
-        rows = _build_perf_rows(
-            payload,
-            ["\tadd\tx1, x1, x2"],
-            core=self._core(),
-            mca_version="22",
-        )
+        rows = self._rows(payload, ["\tadd\tx1, x1, x2"])
         self.assertEqual(rows[0].extra_measurement["ports"], "1.00*D0 1.00*D1")
 
-    def test_build_perf_rows_writes_tp_loop_into_arch_details(self):
+    def test_rows_by_asm_writes_tp_loop_into_arch_details(self):
         payload = {
             "TargetInfo": {"Resources": ["N1UnitV0"]},
             "CodeRegions": [
@@ -415,12 +361,7 @@ class LLVMSchedulingTests(unittest.TestCase):
                 }
             ],
         }
-        rows = _build_perf_rows(
-            payload,
-            ["\tfadd\tv0.4s, v1.4s, v2.4s"],
-            core=self._core(),
-            mca_version="22",
-        )
+        rows = self._rows(payload, ["\tfadd\tv0.4s, v1.4s, v2.4s"])
         entry = rows[0].as_arch_details_entry()
         # CPI must land under ``TP_loop`` (the key the measurement table
         # renders as the "CPI" column); ``TP`` stays as a compatibility
@@ -431,76 +372,116 @@ class LLVMSchedulingTests(unittest.TestCase):
         self.assertEqual(entry["measurement"]["ports"], "0.50*V0")
         self.assertEqual(entry["source_kind"], "modeled")
 
-    def test_build_perf_rows_dedupes_by_mnemonic(self):
-        payload = {
-            "CodeRegions": [
-                {
-                    "InstructionInfoView": {
-                        "InstructionList": [
-                            {"Latency": 2, "RThroughput": 0.5},
-                            {"Latency": 3, "RThroughput": 0.5},
-                        ]
-                    }
-                }
-            ]
-        }
-        asm_lines = [
-            "\tfadd\tv0.4s, v1.4s, v2.4s",
-            "\tfadd\tv0.2d, v1.2d, v2.2d",
+    def _form(self, arch: str, form: str, mask: int, match: int) -> InstructionRecord:
+        return InstructionRecord(
+            mnemonic=form.partition(" ")[0],
+            form=form,
+            summary="",
+            architecture=arch,
+            enc_bits=32,
+            enc_mask=mask,
+            enc_match=match,
+        )
+
+    @unittest.skipUnless(_LLVM_BIN, "needs llvm-mc and llvm-mca")
+    def test_each_form_gets_the_timing_of_its_own_encoding(self):
+        # One mnemonic, three units: the values of Neoverse V2 guide issue 3.0.
+        records = [
+            self._form("arm", "ADD (Xd, Xn, Xm)", 0xFF200000, 0x8B000000),
+            self._form("arm", "ADD (V0.4S, V1.4S, V2.4S)", 0xBF20FC00, 0x0E208400),
+            self._form("arm", "ADD (Z0.4S, P0/M, Z0.4S, Z2.4S)", 0xFF3FE000, 0x04000000),
+            self._form("arm", "FMLA (V0.4S, V1.4S, V2.4S)", 0xBFA0FC00, 0x0E20CC00),
+            # Only the random words decode as this load and reach the slow predicate AND.
+            self._form("arm", "LDR (Xt, [Xn, Xm])", 0xFFE00C00, 0xF8600800),
+            self._form("arm", "AND (P0.B, P0/Z, P1.B, P2.B)", 0xFFF0C210, 0x25004000),
         ]
-        rows = _build_perf_rows(payload, asm_lines, core=self._core(), mca_version="v")
-        self.assertEqual(len(rows), 1)
-        self.assertEqual(rows[0].mnemonic, "FADD")
+        rows = self._schedule("neoverse-v2", records)
+        self.assertEqual(
+            {row.form: (row.latency, row.cpi) for row in rows},
+            {
+                # "add x0, x1, x2" is 1 cycle, "add x0, x1, x2, lsl #7" is 2.
+                "ADD (Xd, Xn, Xm)": ("1-2", "0.167-0.5"),
+                "ADD (V0.4S, V1.4S, V2.4S)": ("2", "0.25"),
+                "ADD (Z0.4S, P0/M, Z0.4S, Z2.4S)": ("2", "0.25"),
+                "FMLA (V0.4S, V1.4S, V2.4S)": ("4", "0.25"),
+                "LDR (Xt, [Xn, Xm])": ("4", "0.333"),
+                "AND (P0.B, P0/Z, P1.B, P2.B)": ("1-2", "1"),
+            },
+        )
+        # Neoverse N1 has no SVE, so the SVE form stays without a value.
+        forms = [row.form for row in self._schedule("neoverse-n1", records)]
+        self.assertEqual(forms, [r.form for r in records if "P0" not in r.form])
 
-    def test_collect_core_schedule_uses_cache_when_present(self):
-        core = self._core()
-        import tempfile
+    @unittest.skipUnless(_LLVM_BIN, "needs llvm-mc and llvm-mca")
+    def test_form_spans_the_timing_of_its_encodings(self):
+        # Without the random words, so each value shows that a word of _FILLS reaches it.
+        mul = self._form("arm", "MUL (V0.4S, V1.4S, V2.4S)", 0xBF20FC00, 0x0E209C00)
+        fdiv = self._form("arm", "FDIV (V0.4S, V1.4S, V2.4S)", 0xBFA0FC00, 0x2E20FC00)
+        cmpgt = self._form("arm", "CMPGT (P0.4S, P0/Z, Z1.4S, Z2.4S)", 0xFF20E010, 0x24008010)
+        with mock.patch.object(llvm_scheduling, "_RANDOM_FILLS", 0):
+            rows = [
+                *self._schedule("neoverse-n1", [mul]),
+                *self._schedule("neoverse-v2", [fdiv, cmpgt]),
+            ]
+        self.assertEqual(
+            [(row.latency, row.cpi) for row in rows],
+            [
+                ("2-5", "0.5-2"),  # mul .8b is 2 cycles, .4s is 5
+                ("10-15", "2.5-7"),  # fdiv .2s to .2d
+                ("4-5", "1"),  # 5 only where Pd is also Pg
+            ],
+        )
+        self.assertNotIn("ports", rows[0].extra_measurement)
 
-        with tempfile.TemporaryDirectory() as tmp:
-            cache_root = Path(tmp)
-            cache_dir = cache_root / core.llvm_triple / core.llvm_cpu
-            cache_dir.mkdir(parents=True)
-            (cache_dir / "exegesis.yaml").write_text(
-                "---\n"
-                "key:\n"
-                "  instructions:\n"
-                "    - 'FADDv4f32 Q0 Q1 Q2'\n"
-                "assembled_snippet: " + "AABBCCDD" + "DEADBEEF" * 4 + "CAFEBABE\n" + "...\n"
+    @unittest.skipUnless(_LLVM_BIN, "needs llvm-mc and llvm-mca")
+    def test_form_after_a_movprfx_keeps_its_row(self):
+        # The assembler rejects MOVZ directly after MOVPRFX.
+        records = [
+            self._form("arm", "MOVPRFX (Z0, Z1)", 0xFFFFFC00, 0x0420BC00),
+            self._form("arm", "MOVZ (Xd, #imm)", 0xFF800000, 0xD2800000),
+        ]
+        rows = self._schedule("neoverse-v2", records)
+        self.assertEqual([row.form for row in rows], [record.form for record in records])
+
+    @unittest.skipUnless(_LLVM_BIN, "needs llvm-mc and llvm-mca")
+    def test_rvv_rows_are_for_lmul_1_and_cover_the_policy_variants(self):
+        encoded = self._form("riscv", "vfadd.vv", 0xFC00707F, 0x00001057)
+        variant = self._form("riscv", "vfadd.vv [masked]", 0, 0)
+        rows = self._schedule("sifive-x280", [encoded, variant])
+        # VLEN 512 on a 256-bit datapath: two cycles for one register.
+        self.assertEqual(
+            [(row.form, row.cpi) for row in rows], [("vfadd.vv", "2"), ("vfadd.vv [masked]", "2")]
+        )
+        # llvm-mca has no timing for sret, and vfadd.vv behind it still has LMUL 1.
+        sret = self._form("riscv", "sret", 0xFFFFFFFF, 0x10200073)
+        self.assertEqual(self._schedule("sifive-x280", [sret, encoded]), rows[:1])
+
+    def _schedule(self, core: str, records: list[InstructionRecord]) -> list[PerfRow]:
+        return collect_core_schedule(
+            self._core(core),
+            records,
+            mca_version="test",
+            executable_mc=_LLVM_BIN["llvm-mc"],
+            executable_mca=_LLVM_BIN["llvm-mca"],
+        )
+
+    @unittest.skipUnless(_LLVM_BIN, "needs llvm-mc and llvm-mca")
+    def test_word_that_decodes_to_another_instruction_gives_no_row(self):
+        # The c.flw encoding is c.ld on riscv64.
+        flw = self._form("riscv", "c.flw", 0xE003, 0x6000)
+        add = self._form("riscv", "c.add", 0xF003, 0x9002)
+        flw.enc_bits = add.enc_bits = 16
+        rows = self._schedule("sifive-x280", [flw, add])
+        self.assertEqual([(row.form, row.cpi) for row in rows], [("c.add", "0.5")])
+
+    def test_no_schedulable_form_raises(self):
+        with (
+            mock.patch.object(llvm_scheduling, "_run_disassemble", return_value={}),
+            self.assertRaises(LLVMSchedulingError),
+        ):
+            collect_core_schedule(
+                self._core(), [self._form("arm", "ADD", 0xFF200000, 0x8B000000)], mca_version="v"
             )
-            (cache_dir / "disassembly.s").write_text("\tfadd\tv0.4s, v1.4s, v2.4s\n")
-            # payload below — the mca.json cache file
-            (cache_dir / "mca.json").write_text(
-                json.dumps(
-                    {
-                        "CodeRegions": [
-                            {
-                                "Instructions": ["\tfadd\tv0.4s, v1.4s, v2.4s"],
-                                "InstructionInfoView": {
-                                    "InstructionList": [{"Latency": 3, "RThroughput": 0.5}]
-                                },
-                            }
-                        ]
-                    }
-                )
-            )
-            # All three cache files exist, so no subprocess should run.
-            with mock.patch("subprocess.run", side_effect=AssertionError("no subprocess expected")):
-                rows = collect_core_schedule(core, cache_root=cache_root, mca_version="22.1.3")
-        self.assertEqual(len(rows), 1)
-        self.assertEqual(rows[0].mnemonic, "FADD")
-        self.assertEqual(rows[0].latency, "3")
-
-    def test_collect_core_schedule_raises_on_empty_exegesis(self):
-        core = self._core()
-        import tempfile
-
-        with tempfile.TemporaryDirectory() as tmp:
-            cache_root = Path(tmp)
-            cache_dir = cache_root / core.llvm_triple / core.llvm_cpu
-            cache_dir.mkdir(parents=True)
-            (cache_dir / "exegesis.yaml").write_text("# empty file\n")
-            with self.assertRaises(LLVMSchedulingError):
-                collect_core_schedule(core, cache_root=cache_root, mca_version="22.1.3")
 
     def test_llvm_mca_error_type_exists(self):
         self.assertTrue(issubclass(LLVMMcaError, RuntimeError))

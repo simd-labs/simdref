@@ -1246,8 +1246,27 @@ def _latency_split(record: InstructionRecord, arch: str) -> tuple[float | None, 
     return perf.latency_split((record.arch_details or {}).get(arch) or {}, record.operand_details)
 
 
-def _cpi_for(details: dict[str, Any], iclass: str | None = None) -> list[str]:
-    return perf._cpi_values(details, iclass)
+def _cpi_bounds(
+    details: dict[str, Any], iclass: str | None = None
+) -> tuple[float, float] | tuple[None, None]:
+    """``(low, high)`` of the first numeric CPI value, ``min-max`` or plain."""
+    for value in perf._cpi_values(details, iclass):
+        low, _, high = value.partition("-")
+        if perf._is_numeric(low):
+            return float(low), float(high or low)
+    return None, None
+
+
+def arch_cpi_range(record: InstructionRecord, arch: str) -> tuple[float, float] | None:
+    """``(low, high)`` when the row of *arch* stores a min-max CPI range, else None."""
+    details = (record.arch_details or {}).get(arch) or {}
+    low, high = _cpi_bounds(details, perf.record_iclass(record))
+    return None if low == high else (low, high)
+
+
+def fmt_arch_cpi(record: InstructionRecord, arch: str, cpi: float | None) -> str:
+    """The CPI text of a pinned row: ``MIN-MAX`` for a stored range, else *cpi*."""
+    return "-".join(map(_fmt_num, arch_cpi_range(record, arch) or (cpi,)))
 
 
 def aggregate_perf(
@@ -1268,7 +1287,7 @@ def aggregate_perf(
         archs: list[str] = []
         for core, details in arch_details.items():
             lat = _per_arch_value(details, _latency_for)
-            cpi = _per_arch_value(details, lambda d: _cpi_for(d, iclass))
+            cpi = _cpi_bounds(details, iclass)[1]
             # Each value joins the bucket of its own source: a borrowed
             # latency counts as its donor's kind, never as the owner's.
             lat_ok = lat is not None and field_kind(details, "latencies") in kinds
@@ -1342,7 +1361,7 @@ def arch_perf(record: InstructionRecord, arch: str) -> tuple[float | None, float
     details = (record.arch_details or {}).get(arch) or {}
     iclass = perf.record_iclass(record)
     lat = _per_arch_value(details, _latency_for)
-    cpi = _per_arch_value(details, lambda d: _cpi_for(d, iclass))
+    cpi = _cpi_bounds(details, iclass)[1]
     return lat, cpi, slot_kind_label(details)
 
 
@@ -1506,6 +1525,7 @@ def format_annotation(
             lat, cpi, kind = arch_perf(record, arch)
             lat = arch_latency(record, arch)
             lat_text = fmt_arch_latency(record, arch, lat)
+            cpi_text = fmt_arch_cpi(record, arch, cpi)
             tag = arch_perf_tag(arch, lat, cpi, kind)
             uops_val, microcoded_val = _uops_for(
                 (record.arch_details or {}).get(arch) or {}, arch, perf.record_iclass(record)
@@ -1527,8 +1547,8 @@ def format_annotation(
                 tag = f"[avg of {summary.n_archs} archs, {summary.source_kind}]"
             else:
                 tag = f"[{agg} of {summary.n_archs} archs, {summary.source_kind}]"
-            lat_text = f"{_fmt_num(lat)}c"
-        perf_frag = f"lat={lat_text} cpi={_fmt_num(cpi)}{uops_frag} {tag}"
+            lat_text, cpi_text = f"{_fmt_num(lat)}c", _fmt_num(cpi)
+        perf_frag = f"lat={lat_text} cpi={cpi_text}{uops_frag} {tag}"
         parts.append(perf_frag)
     return " | ".join(parts)
 
@@ -1559,8 +1579,8 @@ class AnnotateOptions:
 # "[no data]" (1507), "[missing:<arch>]" / "[<arch>, <kind>]"
 # (arch_perf_tag 1338-1339) and "[<agg> of <n> archs, <kind>]" (1509-1511).
 # <arch> is a core-table name (cores.py), <kind> is slot_kind_label's
-# measured|modeled|mixed with its optional "(owner <src>, <field> from
-# <src>, ...)" donor suffix (merge.py:159-173), <agg> is one of the four
+# measured|modeled|mixed with its optional "(<src>)" or "(owner <src>, <field>
+# from <src>, ...)" suffix (merge.py:159-176), <agg> is one of the four
 # CLI choices (cli.py:1269). A foreign [tag] with valid numbers stays
 # (round-5 review).
 _MARKER_GRAMMAR = re.compile(r"\?\?|\S+: no measured row|Instruction prefix \([^()]*\)\.")
@@ -1570,7 +1590,8 @@ _ARCH_IDS = "|".join(
 _SRCS = "|".join(sorted(re.escape(s) for s in merge.SOURCE_PRIORITY))
 _FIELD_LABELS = "|".join(re.escape(f) for f in merge._FIELD_LABELS.values())
 _KIND = (
-    rf"(?:measured|modeled|mixed)(?: \(owner (?:{_SRCS}), (?:{_FIELD_LABELS}) from (?:{_SRCS})"
+    rf"(?:measured|modeled|mixed)(?: \((?:{_SRCS})\)"
+    rf"| \(owner (?:{_SRCS}), (?:{_FIELD_LABELS}) from (?:{_SRCS})"
     rf"(?:, (?:{_FIELD_LABELS}) from (?:{_SRCS}))*\))?"
 )
 _TAG = (
@@ -1581,7 +1602,8 @@ _TAG = (
 _ROW_GRAMMAR = re.compile(
     rf"(?:.* \| )?lat=(?:-?[0-9]+\.[0-9]{{1,2}}(?:--?[0-9]+\.[0-9]{{1,2}})?|-)c"
     r"(?: \((?:reg [0-9]+\.[0-9]{1,2}c|store forward)\))?"
-    rf" cpi=(?:-?[0-9]+\.[0-9]{{1,2}}|-)(?: uops=[0-9]+(?: microcoded)?)? {_TAG}"
+    rf" cpi=(?:-?[0-9]+\.[0-9]{{1,2}}(?:-[0-9]+\.[0-9]{{1,2}})?|-)"
+    rf"(?: uops=[0-9]+(?: microcoded)?)? {_TAG}"
 )
 
 
@@ -1790,6 +1812,9 @@ def _annotate_instruction(
         if lat_range is not None:
             # "latency" keeps the max; the stored min-max range rides beside it.
             json_record["latency_min"], json_record["latency_max"] = lat_range
+        cpi_range = arch_cpi_range(record, opts.arch)
+        if cpi_range is not None:
+            json_record["cpi_min"], json_record["cpi_max"] = cpi_range
         register, store_forward = _latency_split(record, opts.arch)
         if register is not None:
             json_record["latency_register"] = register

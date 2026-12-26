@@ -1361,9 +1361,13 @@ def _hover_markdown(
             ]
             perf = []
             if latencies:
-                perf.append(f"best latency {min(latencies, key=lambda value: float(value))} cycles")
+                perf.append(
+                    f"best latency {min(latencies, key=lambda value: float(value.partition('-')[0]))} cycles"
+                )
             if throughputs:
-                perf.append(f"best cycle/instr {min(throughputs, key=lambda value: float(value))}")
+                perf.append(
+                    f"best cycle/instr {min(throughputs, key=lambda value: float(value.partition('-')[0]))}"
+                )
             if perf:
                 lines.append("Performance: " + ", ".join(perf))
         return "\n\n".join(lines)

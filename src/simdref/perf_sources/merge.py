@@ -161,18 +161,19 @@ def slot_kind_label(details: dict[str, Any]) -> str:
 
     ``"measured (uops.info, latency from instlatx64)"`` names the owner of
     the slot and the donor of each borrowed field, so a reader never
-    attributes one source's latency to another's ports (#65).
+    attributes one source's latency to another's ports (#65). A modeled slot
+    names its source too, because an Arm guide and llvm-mca can disagree.
     """
     label = slot_kind(details)
+    source = details.get("source")
     borrowed = [
         f"{_FIELD_LABELS[field]} from {details[_FIELD_SOURCE_KEYS[field]]}"
         for field in _FIELD_VALUE_KEYS
         if details.get(_FIELD_SOURCE_KEYS[field])
     ]
     if not borrowed:
-        return label
-    owner = details.get("source") or SOURCE_UOPS_INFO
-    return f"{label} (owner {owner}, {', '.join(borrowed)})"
+        return f"{label} ({source})" if source and label == "modeled" else label
+    return f"{label} (owner {source or SOURCE_UOPS_INFO}, {', '.join(borrowed)})"
 
 
 def _fill_missing(winner: dict[str, Any], other: dict[str, Any]) -> dict[str, Any]:
@@ -348,6 +349,20 @@ def _form_class_match(
     return True
 
 
+def _confirms(guide: dict[str, Any], form: dict[str, Any] | None) -> bool:
+    """True when a guide entry states the timing that the form already has.
+
+    The Arm guides list mnemonics, and one mnemonic has several groups (``FADD``
+    scalar, vector and predicated). The timing of the form selects the group.
+    """
+    if form is None:
+        return False
+    if guide.get("latencies") != form.get("latencies"):
+        return False
+    cpi = (guide.get("measurement") or {}).get("TP_loop")
+    return cpi in (None, (form.get("measurement") or {}).get("TP_loop"))
+
+
 def merge_perf_rows(
     records: Iterable[InstructionRecord],
     rows: Iterable[PerfRow],
@@ -361,7 +376,8 @@ def merge_perf_rows(
     matching form are updated (case-insensitive). Otherwise the row applies
     to every variant of the mnemonic (``applies_to="mnemonic"``), except
     SME-only forms (ZA tiles, ZA arrays, ZT0 tables), which no source
-    measures.
+    measures. An arm-swopt row also needs the timing that llvm-mca gives the
+    form, see :func:`_confirms`.
 
     ``overwrite=False`` (default) keeps one value per ``arch_details[core]``
     slot: an incoming row replaces the existing entry only when its source
@@ -450,6 +466,12 @@ def merge_perf_rows(
         new_rank = _SOURCE_RANK.get(row.source)
         for record in matched:
             existing = record.arch_details.get(row.core)
+            if (
+                row.source == SOURCE_ARM_SWOPT
+                and record.enc_mask
+                and not _confirms(entry, existing)
+            ):
+                continue
             if existing is not None and not overwrite:
                 old_rank = _entry_rank(existing)
                 if new_rank is None or old_rank is None:
@@ -468,9 +490,10 @@ def merge_perf_rows(
                 slot = entry
             record.arch_details[row.core] = slot
             written += 1
-    # An alias row is the same encoding as its target row, so it carries the
-    # target's timing. metadata "aliasof" holds the target row's form key;
-    # the copy runs after every merge pass so later sources refresh it.
+    # An alias row carries the timing of its target row, except where it has a
+    # value for its own encoding (MOV Xd, Xn is free, its target ORR is not).
+    # metadata "aliasof" holds the target row's form key; the copy runs after
+    # every merge pass so later sources refresh it.
     by_form = {(r.architecture, r.form.strip().casefold()): r for r in records}
     for record in records:
         aliasof = (record.metadata.get("aliasof") or "").strip()
@@ -478,7 +501,8 @@ def merge_perf_rows(
             continue
         target = by_form.get((record.architecture, aliasof.casefold()))
         if target is not None and target is not record:
-            record.arch_details = deepcopy(target.arch_details)
+            own = record.arch_details if record.enc_mask else {}
+            record.arch_details = deepcopy(target.arch_details) | own
     return written
 
 

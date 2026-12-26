@@ -51,8 +51,7 @@ def test_compressed_rows_get_llvm_mca_timing() -> None:
 
 
 def test_base_rows_are_not_consumed() -> None:
-    # Base rows keep the timing the exegesis pipeline already gives them;
-    # this pass must not touch them (byte-identical output on both trees).
+    # Base rows get their timing from the form pass, not from this one.
     for core in _CORES:
         rows = ingest_compressed_rows(_records(*BASE), core, mca_version="test", executable=_MCA)
         assert rows == []

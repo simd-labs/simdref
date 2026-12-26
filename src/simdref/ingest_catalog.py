@@ -1634,7 +1634,7 @@ def _ingest_perf_sources(
     Each vendored source loads through its module's ``load_vendored()`` and
     feeds ``merge_perf_rows``, so ``SOURCE_PRIORITY`` in merge.py decides
     which source wins per core. Any ingester failure propagates so silent
-    breakage (missing LLVM binary, empty exegesis output, scheduler-model
+    breakage (missing LLVM binary, empty disassembly, scheduler-model
     mismatch) surfaces at build time instead of producing a silently empty
     catalog.
     """
@@ -1650,7 +1650,7 @@ def _ingest_perf_sources(
 
     versions: list[SourceVersion] = []
 
-    status("Driving llvm-exegesis + llvm-mca across modeled cores")
+    status("Driving llvm-mc + llvm-mca across modeled cores")
     llvm_rows, llvm_version = ingest_llvm_mca(instructions)
     status(f"Collected {len(llvm_rows)} llvm-mca perf rows")
     if llvm_rows:

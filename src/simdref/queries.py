@@ -141,8 +141,9 @@ def intrinsic_perf_summary_runtime(
     perf_pairs = [
         variant_perf_summary(record.arch_details, record_iclass(record)) for record in linked
     ]
-    latencies = [float(lat) for lat, _ in perf_pairs if lat not in {"-", ""}]
-    cpis = [float(cpi_value) for _, cpi_value in perf_pairs if cpi_value not in {"-", ""}]
+    # A row without a plain number gives its "min-max" range; the low end is the best.
+    latencies = [float(lat.partition("-")[0]) for lat, _ in perf_pairs if lat not in {"-", ""}]
+    cpis = [float(cpi.partition("-")[0]) for _, cpi in perf_pairs if cpi not in {"-", ""}]
     lat = str(min(latencies)).rstrip("0").rstrip(".") if latencies else "-"
     cpi = f"{min(cpis):.2f}" if cpis else "-"
     return lat, cpi

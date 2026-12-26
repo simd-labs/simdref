@@ -7,11 +7,14 @@ the catalog rows the issue names. llvm-mca-23 gives the expected figure.
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 
 from simdref import annotate as annotate_mod
+from simdref import cli, queries
 from simdref.annotate import (
     AnnotateOptions,
     _append_row,
+    aggregate_perf,
     annotate_stream,
     arch_latency,
     format_annotation,
@@ -254,6 +257,52 @@ def test_latency_path_text_is_replaced_on_a_rerun():
             record, performance=True, docs=False, arch="ZEN4", agg="avg", include_modeled=False
         )
         assert _append_row(f"\tinsn   # {row}", "new") == "\tinsn   # new"
+
+
+# FDIV (Vd.T, Vn.T, Vm.T) on Neoverse V2 is one form for .2s (10c), .4s and
+# .2d (15c). llvm-mca-23 -mcpu=neoverse-v2: rthroughput 2.5, 5 and 7.
+FDIV_V2 = replace(
+    _record("FDIV (Vd.T, Vn.T, Vm.T)", [], "neoverse-v2", []),
+    architecture="arm",
+    arch_details={
+        "neoverse-v2": {
+            "measurement": {"TP_loop": "2.5-7"},
+            "latencies": [{"cycles": "10-15"}],
+            "source": "llvm-mca",
+            "source_kind": "modeled",
+        }
+    },
+)
+
+
+def test_a_form_range_reaches_each_reader(monkeypatch, capsys):
+    monkeypatch.setattr(annotate_mod, "lookup", lambda mnemonic, conn, isa=None: [FDIV_V2])
+    monkeypatch.setattr(annotate_mod, "identity_keys", lambda texts, *_, **__: ["k"] * len(texts))
+    monkeypatch.setattr(annotate_mod, "load_instruction_from_db", lambda *_: FDIV_V2)
+    text = "lat=10.0-15.0c cpi=2.50-7.0 [neoverse-v2, modeled (llvm-mca)]"
+    opts = AnnotateOptions(arch="neoverse-v2", isa="arm", fmt="json", docs=False)
+    rec = json.loads(
+        "".join(annotate_stream(["\tfdiv v0.2d, v1.2d, v2.2d\n"], opts=opts, conn=_FakeConn()))
+    )[0]
+    assert rec["annotation"] == text
+    # A reader that knows no range gets the slowest value.
+    assert (rec["cpi"], rec["cpi_min"], rec["cpi_max"]) == (7.0, 2.5, 7.0)
+    assert (rec["latency"], rec["latency_min"], rec["latency_max"]) == (15.0, 10.0, 15.0)
+    assert _append_row(f"\tinsn   # {text}", "new") == "\tinsn   # new"
+    summary = aggregate_perf(FDIV_V2, mode="avg", include_modeled=True)
+    assert summary.cpi == 7.0
+    llm = cli._llm_timing(FDIV_V2.arch_details, None, FDIV_V2.operand_details)["neoverse-v2"]
+    assert (llm["lat"], llm["cpi"]) == (15.0, 7.0)
+
+    monkeypatch.setattr(cli, "ensure_runtime", lambda: None)
+    cli._print_non_interactive_summary("fdiv", records=[FDIV_V2], arch="neoverse-v2")
+    out = capsys.readouterr().out
+    assert "[neoverse-v2, modeled (llvm-mca)]: lat=10.0-15.0c cpi=2.50-7.0 ports=-" in out
+
+
+def test_an_intrinsic_takes_the_low_end_of_a_range(monkeypatch):
+    monkeypatch.setattr(queries, "linked_instruction_records", lambda *_, **__: [FDIV_V2])
+    assert queries.intrinsic_perf_summary_runtime(None, None, {}) == ("10", "2.50")
 
 
 # XOR (R32, R32) on SKX: uops.info times "xor eax, eax" apart in *_same_reg.

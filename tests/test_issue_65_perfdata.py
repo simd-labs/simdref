@@ -350,6 +350,66 @@ class TestM11NoMnemonicTimingOnSmeOnlyForms:
         assert za_fmla.arch_details["neoverse-v2"]["latencies"] == [{"cycles": "7"}]
 
 
+def test_guide_row_lands_only_on_the_form_with_its_timing():
+    # The V2 guide lists ADD twice, for the scalar and for the vector units.
+    def add(form, latency, cpi):
+        slot = {
+            "source": "llvm-mca",
+            "source_kind": "modeled",
+            "latencies": [{"cycles": latency}],
+            "measurement": {"TP_loop": cpi, "TP": cpi},
+        }
+        record = _record("ADD", form, "arm", {"neoverse-v2": slot} if latency else None)
+        record.enc_bits, record.enc_mask = 32, 0xFF200000
+        return record
+
+    scalar = add("ADD (Xd, Xn, Xm)", "1", "0.167")
+    vector = add("ADD (V0.4S, V1.4S, V2.4S)", "2", "0.25")
+    neither = add("ADD (Xd, Xn, Wm, UXTB)", "2", "0.5")
+    not_decoded = add("ADD (Z0.4S, Z1.4S, Z2.4S)", None, None)
+    records = [scalar, vector, neither, not_decoded]
+    merge_perf_rows(
+        records,
+        [
+            _arm_swopt_row("ADD", "1", "0.167", "ALU, basic", "I"),
+            _arm_swopt_row("ADD", "2", "0.25", "ASIMD arith, basic", "V"),
+        ],
+    )
+    groups = [
+        (r.arch_details.get("neoverse-v2") or {}).get("measurement", {}).get("instruction_group")
+        for r in records
+    ]
+    assert groups == ["ALU, basic", "ASIMD arith, basic", None, None]
+    assert neither.arch_details["neoverse-v2"]["source"] == "llvm-mca"
+    assert not_decoded.arch_details == {}
+
+
+def test_alias_with_its_own_encoding_keeps_its_own_timing():
+    # MOV Xd, Xn is free on Neoverse V2, its target ORR Xd, Xn, Xm is not.
+    orr = _record("ORR", "ORR (Xd, Xn, Xm)", "arm", None)
+    mov = _record("MOV", "MOV (Xd, Xm)", "arm", None)
+    mov.metadata["aliasof"] = orr.form
+    orr.enc_mask, mov.enc_mask = 0xFF200000, 0xFFE0FFE0
+    rows = [
+        PerfRow(
+            mnemonic=record.mnemonic,
+            form=record.form,
+            core="neoverse-v2",
+            source="llvm-mca",
+            source_kind="modeled",
+            source_version="t",
+            architecture="arm",
+            latency=latency,
+            cpi="0.167",
+            applies_to="form",
+        )
+        for record, latency in ((orr, "1"), (mov, "0"))
+    ]
+    merge_perf_rows([orr, mov], rows)
+    assert mov.arch_details["neoverse-v2"]["latencies"] == [{"cycles": "0"}]
+    assert orr.arch_details["neoverse-v2"]["latencies"] == [{"cycles": "1"}]
+
+
 def test_m8_warns_when_pinned_arch_has_no_rows(tmp_path, monkeypatch):
     add = _record(
         "ADD",

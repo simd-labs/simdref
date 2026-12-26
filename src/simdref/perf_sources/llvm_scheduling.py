@@ -1,42 +1,53 @@
-"""Per-core LLVM scheduling pipeline (llvm-exegesis → llvm-mc → llvm-mca).
+"""Per-core LLVM scheduling pipeline (catalog encoding → llvm-mc → llvm-mca).
 
-Three subprocess calls per core enumerate every LLVM-schedulable opcode,
-disassemble its canonical asm form, and measure via ``llvm-mca
---instruction-tables=full --json``. The result is a list of
-:class:`~simdref.perf_sources.merge.PerfRow` ready for
+Each catalog form gives encodings of itself. ``llvm-mc`` disassembles them
+for the core and ``llvm-mca --instruction-tables=full --json`` times them, so
+the value belongs to the form and not to its mnemonic. A form whose encodings
+disagree gets a ``min-max`` range. The result is a list
+of :class:`~simdref.perf_sources.merge.PerfRow` ready for
 :func:`~simdref.perf_sources.merge.merge_perf_rows`.
-
-No regex. Input is YAML (llvm-exegesis) and JSON (llvm-mca); output is
-structured data.
 """
 
 from __future__ import annotations
 
 import json
+import random
 import shutil
 import subprocess
-from pathlib import Path
+from collections.abc import Iterable
+from dataclasses import replace
 from typing import Any
 
-import yaml
-
+from simdref.asm_identity import _bytes_to_words, _encoding_payload
+from simdref.models import InstructionRecord
 from simdref.perf_sources.cores import CoreSpec, perf_architecture
 from simdref.perf_sources.llvm_mca import (
     LLVM_MCA_CITATION,
     LLVMMcaError,
     LLVMMcaUnavailable,
+    cpu_flags,
     mca_command,
 )
 from simdref.perf_sources.merge import PerfRow, fmt_cycles
 
-_REPO_ROOT = Path(__file__).resolve().parents[3]
-DEFAULT_CACHE_ROOT = _REPO_ROOT / "vendor" / "perf-cache"
+# Operand bits of the encodings that time a form. The timing can depend on the
+# vector length, the element size, a shift, and on equal registers.
+_FILLS = {
+    "arm": (
+        # Rd is no source and no governing predicate.
+        *(0x00220023 | q << 30 | size << 22 for q in (1, 0) for size in (2, 0, 1, 3)),
+        0x40000000,  # one register in every field, immediate 0
+        0x400003E3,  # the zero register as a source
+    ),
+    "riscv": (0x01880428,),  # vtype e64, m1 for vset*
+}
+# Random words reach the shifts and the forms that the words above do not decode.
+_RANDOM_FILLS = 14
 
-# Minimum number of times a fixed-width chunk must appear inside a
-# ``prepare-and-assemble-snippet`` buffer before we trust it as a real
-# instruction (as opposed to a random slice of prologue / epilogue).
-# llvm-exegesis always emits ≥ 4 repeats for target opcodes.
-_MIN_REPEAT_RUN = 3
+_COMPRESSED = ("riscv:c.", "riscv:cm.")
+
+# LMUL and SEW of the RVV rows. Without it llvm-mca assumes LMUL 8.
+_RVV_CONTEXT = "vsetvli zero, a0, e64, m1, ta, ma"
 
 
 class LLVMSchedulingError(LLVMMcaError):
@@ -54,165 +65,18 @@ def _require(binary: str) -> str:
     return path
 
 
-def _parse_exegesis_yaml(text: str) -> list[dict[str, str]]:
-    """Reduce llvm-exegesis multi-document YAML to ``[{opcode, snippet}]``.
-
-    The ``opcode`` is the first whitespace-delimited token of
-    ``key.instructions[0]`` (LLVM's MC opcode name, e.g. ``FADDv4f32``).
-    The ``snippet`` is the ``assembled_snippet`` hex string verbatim.
-    Docs missing either field are dropped.
-    """
-    entries: list[dict[str, str]] = []
-    for doc in yaml.safe_load_all(text):
-        if not isinstance(doc, dict):
-            continue
-        key_block = doc.get("key")
-        if not isinstance(key_block, dict):
-            continue
-        instructions = key_block.get("instructions")
-        if not isinstance(instructions, list) or not instructions:
-            continue
-        first = str(instructions[0] or "").strip()
-        if not first:
-            continue
-        opcode = first.split(None, 1)[0]
-        snippet = str(doc.get("assembled_snippet") or "").strip()
-        if not opcode or not snippet:
-            continue
-        entries.append({"opcode": opcode, "snippet": snippet})
-    return entries
-
-
-def _parse_hex_snippet(hex_str: str) -> bytes:
-    """Decode a hex-encoded snippet to bytes (uppercase/lowercase agnostic)."""
-    try:
-        return bytes.fromhex(hex_str)
-    except ValueError as exc:
-        raise LLVMSchedulingError(f"malformed hex snippet: {hex_str[:40]}...") from exc
-
-
-def _extract_repeated_chunks(snippet_hex: str, architecture: str) -> list[bytes]:
-    """Return every fixed-width chunk that appears ``≥ _MIN_REPEAT_RUN`` times.
-
-    llvm-exegesis emits one of two snippet shapes:
-
-    - ``prologue || opcode × N || epilogue`` — the common case;
-    - ``prologue || (opcode, breaker) × N || epilogue`` — when the
-      opcode depends on its own output, exegesis interleaves a breaker
-      instruction to keep the latency-chain isolated.
-
-    In the second shape neither chunk repeats *consecutively* but both
-    repeat by total count, so we count chunk frequency at every valid
-    byte alignment and keep everything that repeats often enough. The
-    breaker is a real ISA instruction and its scheduling data is just
-    as legitimate as the target's, so the caller can disassemble and
-    measure both without any additional bookkeeping.
-
-    AArch64 has 4-byte-aligned, fixed 4-byte instructions. RISC-V mixes
-    2- and 4-byte instructions on 2-byte alignment, so we sweep both
-    widths and both starting byte offsets.
-    """
-    try:
-        data = _parse_hex_snippet(snippet_hex)
-    except LLVMSchedulingError:
-        return []
-    # AArch64 is fixed 4-byte on 4-byte boundaries → only offset 0 is
-    # meaningful. RISC-V is 2-byte aligned, so 4-byte windows must also
-    # be probed at offset 2. Sweeping every byte offset (as the prior
-    # revision did) picks up rotated views of the real pattern.
-    configurations: tuple[tuple[int, tuple[int, ...]], ...]
-    if architecture == "riscv":
-        configurations = ((4, (0, 2)), (2, (0,)))
-    else:
-        configurations = ((4, (0,)),)
-    kept: set[bytes] = set()
-    for width, byte_offsets in configurations:
-        for start_byte in byte_offsets:
-            counter: dict[bytes, int] = {}
-            pos = start_byte
-            while pos + width <= len(data):
-                chunk = data[pos : pos + width]
-                counter[chunk] = counter.get(chunk, 0) + 1
-                pos += width
-            for chunk, count in counter.items():
-                if count >= _MIN_REPEAT_RUN:
-                    kept.add(chunk)
-    return sorted(kept)
-
-
-def _hex_to_byte_line(data: bytes) -> str:
-    """Turn ``b'\\xef\\xb9 \\x20\\x4e'`` into ``'0xEF 0xB9 0x20 0x4E'``."""
-    return " ".join(f"0x{b:02X}" for b in data)
-
-
-def build_byte_lines(entries: list[dict[str, str]], architecture: str) -> list[str]:
-    """Map exegesis entries to disassembly-ready hex-byte lines.
-
-    Dedupes identical byte sequences across opcodes — different MC
-    opcodes occasionally encode to the same bytes, and feeding duplicates
-    to llvm-mc wastes work in the later stages.
-    """
-    seen: set[bytes] = set()
-    lines: list[str] = []
-    for entry in entries:
-        chunks = _extract_repeated_chunks(entry.get("snippet", ""), architecture)
-        for chunk in chunks:
-            if chunk in seen:
-                continue
-            seen.add(chunk)
-            lines.append(_hex_to_byte_line(chunk))
-    return lines
-
-
-def _keep_disassembly_line(line: str) -> bool:
-    if not line.startswith("\t"):
-        return False
-    body = line.lstrip("\t").strip()
-    if not body:
-        return False
-    if body.startswith(".") or body.startswith("#"):
-        return False
-    return True
-
-
-def _filter_disassembly(text: str) -> str:
-    """Drop ``.text`` directives, comments, and blank lines so llvm-mca
-    receives a clean asm stream."""
-    body = "\n".join(line for line in text.splitlines() if _keep_disassembly_line(line))
-    return body + "\n" if body else ""
-
-
-def _run_exegesis(core: CoreSpec, output: Path, *, executable: str) -> None:
+def _run_disassemble(
+    words: Iterable[bytes], core: CoreSpec, *, executable: str
+) -> dict[bytes, str]:
+    """Map each encoding that *core* decodes to its llvm-mc assembly text."""
     _require(executable)
-    cmd = [
-        executable,
-        "--mode=latency",
-        "--opcode-index=-1",
-        "--benchmark-phase=prepare-and-assemble-snippet",
-        f"--mtriple={core.llvm_triple}",
-        f"--mcpu={core.llvm_cpu}",
-        f"--benchmarks-file={output}",
-    ]
-    try:
-        proc = subprocess.run(cmd, check=False, capture_output=True, text=True, timeout=600)
-    except (subprocess.SubprocessError, OSError) as exc:
-        raise LLVMMcaUnavailable(f"{executable} failed: {exc}") from exc
-    if proc.returncode != 0 or not output.exists():
-        raise LLVMSchedulingError(
-            f"{executable} failed for {core.canonical_id} "
-            f"(triple={core.llvm_triple}, cpu={core.llvm_cpu}): "
-            f"exit={proc.returncode}; stderr={proc.stderr.strip()[:500]}"
-        )
-
-
-def _run_disassemble(hex_lines: list[str], core: CoreSpec, *, executable: str) -> str:
-    _require(executable)
-    stdin = "\n".join(hex_lines) + "\n"
+    stdin = "".join(" ".join(f"{byte:#04x}" for byte in word) + "\n" for word in words)
     cmd = [
         executable,
         f"--triple={core.llvm_triple}",
-        f"--mcpu={core.llvm_cpu}",
+        *cpu_flags(core),
         "--disassemble",
+        "--show-encoding",
     ]
     try:
         proc = subprocess.run(
@@ -230,7 +94,14 @@ def _run_disassemble(hex_lines: list[str], core: CoreSpec, *, executable: str) -
             f"{executable} --disassemble failed for {core.canonical_id}: "
             f"exit={proc.returncode}; stderr={proc.stderr.strip()[:500]}"
         )
-    return proc.stdout
+    comment = "//" if core.architecture == "aarch64" else "#"
+    decoded: dict[bytes, str] = {}
+    for line in proc.stdout.splitlines():
+        payload = _encoding_payload(line)
+        if payload:
+            text = line.partition(comment)[0]
+            decoded[_bytes_to_words(payload)] = " ".join(text.split())
+    return decoded
 
 
 def _try_mca_once(
@@ -328,7 +199,7 @@ def _run_mca(
         if not block:
             return {"CodeRegions": []}
         text = "\n".join(block) + "\n"
-        rc, stdout, _ = _try_mca_once(text, core, executable, timeout)
+        rc, stdout, stderr = _try_mca_once(text, core, executable, timeout)
         if rc == 0:
             try:
                 return json.loads(stdout)
@@ -336,9 +207,9 @@ def _run_mca(
                 raise LLVMSchedulingError(
                     f"{executable} emitted non-JSON for {core.canonical_id}: {exc}"
                 ) from exc
-        if len(block) == 1:
-            # Single line crashed llvm-mca — quarantine and move on. This
-            # is where the upstream crash bug lives; we cannot do better.
+        if len(block) == 1 or "no assembly instructions found" in stderr:
+            # The core's model covers no line of the block, or a single line
+            # crashed llvm-mca: quarantine and move on.
             return {"CodeRegions": []}
         mid = len(block) // 2
         left = run_block(block[:mid])
@@ -349,14 +220,6 @@ def _run_mca(
         return _merge_mca_payloads([left, right])
 
     return run_block(lines)
-
-
-def _asm_mnemonic(line: str) -> str:
-    """First whitespace-delimited token of an llvm-mc asm line, uppercased."""
-    normalized = line.replace("\t", " ").strip()
-    if not normalized:
-        return ""
-    return normalized.split(None, 1)[0].upper()
 
 
 def _format_port_name(name: str) -> str:
@@ -445,53 +308,27 @@ def _kind_label(info: dict[str, Any]) -> str:
     return ""
 
 
-def _build_perf_rows(
+def _rows_by_asm(
     payload: dict[str, Any],
-    asm_lines: list[str],
     *,
     core: CoreSpec,
     mca_version: str,
-) -> list[PerfRow]:
-    """Join an ``llvm-mca --json`` payload to the asm lines that produced it.
+) -> dict[str, PerfRow]:
+    """Map each asm line of an ``llvm-mca --json`` payload to its timing.
 
-    ``payload`` is the parsed ``--instruction-tables=full --json``
-    output. The payload's ``InstructionInfoView.InstructionList`` is
-    parallel to the payload's own ``Instructions`` array, which reflects
-    any lines that llvm-mca skipped via
-    ``--skip-unsupported-instructions``. When the two lists' lengths
-    match we prefer the payload's labels as the ground truth; otherwise
-    we fall back to the caller-supplied ``asm_lines``.
-
-    Emits one :class:`PerfRow` per unique mnemonic (first-seen wins —
-    same-mnemonic form variants contend for the same
-    ``arch_details[core]`` slot anyway in
-    :func:`merge_perf_rows`).
+    ``InstructionInfoView.InstructionList`` is parallel to the payload's own
+    ``Instructions`` array, which leaves out the lines llvm-mca skipped.
     """
     regions = payload.get("CodeRegions") or []
     if not regions:
-        return []
+        return {}
     region = regions[0]
     info_list = (region.get("InstructionInfoView") or {}).get("InstructionList") or []
-    payload_insts = region.get("Instructions") or []
-    labels: list[str]
-    if len(payload_insts) == len(info_list) and all(
-        isinstance(item, str) for item in payload_insts
-    ):
-        labels = list(payload_insts)
-    else:
-        labels = list(asm_lines)
-    arch_label = perf_architecture(core.architecture)
     pressure_by_index = _pressure_by_index(payload, region)
-
-    rows: list[PerfRow] = []
-    seen: set[str] = set()
-    for idx, (asm_line, info) in enumerate(zip(labels, info_list)):
-        if not isinstance(info, dict):
-            continue
-        mnemonic = _asm_mnemonic(asm_line)
-        if not mnemonic or mnemonic in seen:
-            continue
-        seen.add(mnemonic)
+    rows: dict[str, PerfRow] = {}
+    for idx, (asm, info) in enumerate(
+        zip(region.get("Instructions") or [], info_list, strict=True)
+    ):
         latency = info.get("Latency")
         rthroughput = info.get("RThroughput")
         cpi = ""
@@ -507,94 +344,126 @@ def _build_perf_rows(
         kind = _kind_label(info)
         if kind:
             extra["kind"] = kind
-        rows.append(
-            PerfRow(
-                mnemonic=mnemonic,
-                core=core.canonical_id,
-                source="llvm-mca",
-                source_kind="modeled",
-                source_version=mca_version,
-                architecture=arch_label,
-                latency=str(latency) if latency is not None else "",
-                cpi=cpi,
-                applies_to="mnemonic",
-                citation_url=LLVM_MCA_CITATION,
-                extra_measurement=extra,
-            )
+        text = " ".join(asm.split())
+        rows[text] = PerfRow(
+            mnemonic=text.partition(" ")[0],
+            core=core.canonical_id,
+            source="llvm-mca",
+            source_kind="modeled",
+            source_version=mca_version,
+            architecture=perf_architecture(core.architecture),
+            latency=str(latency) if latency is not None else "",
+            cpi=cpi,
+            applies_to="form",
+            citation_url=LLVM_MCA_CITATION,
+            extra_measurement=extra,
         )
     return rows
 
 
-def _disassembly_to_asm_lines(disasm_text: str) -> list[str]:
-    """Turn ``_filter_disassembly`` output back into a list of asm lines."""
-    return [line for line in disasm_text.splitlines() if line.strip()]
+def _span(rows: list[PerfRow]) -> PerfRow:
+    """One row for the encodings of a form: ``min-max`` where they disagree.
+
+    The other fields, such as the ports, stay only when all encodings agree.
+    """
+
+    def span(values: list[str]) -> str:
+        low, high = min(values, key=float), max(values, key=float)
+        return low if low == high else f"{low}-{high}"
+
+    first = rows[0]
+    return replace(
+        first,
+        latency=span([row.latency for row in rows]),
+        cpi=span([row.cpi for row in rows]),
+        extra_measurement={
+            key: value
+            for key, value in first.extra_measurement.items()
+            if all(row.extra_measurement.get(key) == value for row in rows)
+        },
+    )
+
+
+def _form_word(record: InstructionRecord, fill: int) -> bytes:
+    """An encoding of *record* with its operand bits taken from *fill*."""
+    word = record.enc_match | (fill & ~record.enc_mask)
+    return (word & ((1 << record.enc_bits) - 1)).to_bytes(record.enc_bits // 8, "little")
 
 
 def collect_core_schedule(
     core: CoreSpec,
+    records: Iterable[InstructionRecord],
     *,
     mca_version: str,
-    cache_root: Path | None = None,
-    executable_exegesis: str = "llvm-exegesis",
     executable_mc: str = "llvm-mc",
     executable_mca: str = "llvm-mca",
 ) -> list[PerfRow]:
-    """Run the llvm-exegesis → llvm-mc → llvm-mca pipeline for one core.
+    """Time every catalog form that *core* decodes, one row for each form.
 
-    Returns one :class:`PerfRow` per unique assembly mnemonic that
-    llvm-mca's scheduling model produces latency / throughput data for.
+    A form that the core does not decode, or that its scheduling model does
+    not cover, gets no row. :func:`ingest_compressed_rows` times the riscv
+    compressed forms that print another name. A record without an encoding (the RVV policy
+    variants) takes the row of the encoded form with its mnemonic.
 
-    Cache layout: ``<cache_root>/<triple>/<cpu>/{exegesis.yaml,
-    disassembly.s, mca.json}``. Callers pin ``mca_version`` into
-    ``cache_root`` themselves if they want LLVM-version isolation.
-
-    Raises :class:`LLVMMcaUnavailable` when a required binary is missing
-    and :class:`LLVMSchedulingError` (a ``LLVMMcaError`` subclass) on
-    any subprocess failure, empty result, or malformed output — no
-    silent fallback.
+    x86 cores return ``[]``: their data comes from uops.info. Raises
+    :class:`LLVMMcaError` / :class:`LLVMMcaUnavailable` when a binary is
+    missing or no form gets a value.
     """
     if core.architecture not in {"aarch64", "riscv"}:
         return []
+    arch = perf_architecture(core.architecture)
+    records = [record for record in records if record.architecture == arch]
+    rng = random.Random(0)
+    fills = (*_FILLS[arch], *(rng.getrandbits(32) for _ in range(_RANDOM_FILLS)))
+    context = [_RVV_CONTEXT] if arch == "riscv" else []
+    mnemonics = {r.db_key: r.mnemonic.casefold().removeprefix("c.") for r in records}
 
-    root = cache_root if cache_root is not None else DEFAULT_CACHE_ROOT
-    cache_dir = root / core.llvm_triple / core.llvm_cpu
-    exegesis_path = cache_dir / "exegesis.yaml"
-    disasm_path = cache_dir / "disassembly.s"
-    mca_path = cache_dir / "mca.json"
-    cache_dir.mkdir(parents=True, exist_ok=True)
+    def time_lines(asm: Iterable[str]) -> dict[str, PerfRow]:
+        # The assembler rejects most lines after a movprfx, so a nop follows it.
+        lines = [f"{line}\nnop" if line.startswith("movprfx") else line for line in asm]
+        payload = _run_mca("\n".join([*context, *lines]), core, executable=executable_mca)
+        return _rows_by_asm(payload, core=core, mca_version=mca_version)
 
-    if not exegesis_path.exists():
-        _run_exegesis(core, exegesis_path, executable=executable_exegesis)
-
-    entries = _parse_exegesis_yaml(exegesis_path.read_text())
-    if not entries:
-        raise LLVMSchedulingError(
-            f"{executable_exegesis} produced no entries for {core.canonical_id}"
-        )
-
-    if not disasm_path.exists():
-        hex_lines = build_byte_lines(entries, core.architecture)
-        if not hex_lines:
-            raise LLVMSchedulingError(f"could not extract any opcode bytes from {exegesis_path}")
-        raw = _run_disassemble(hex_lines, core, executable=executable_mc)
-        disasm_path.write_text(_filter_disassembly(raw))
-
-    disasm_text = disasm_path.read_text()
-    asm_lines = _disassembly_to_asm_lines(disasm_text)
-    if not asm_lines:
-        raise LLVMSchedulingError(
-            f"{executable_mc} produced empty disassembly for {core.canonical_id}"
-        )
-
-    if not mca_path.exists():
-        payload = _run_mca(disasm_text, core, executable=executable_mca)
-        mca_path.write_text(json.dumps(payload))
-    else:
-        payload = json.loads(mca_path.read_text())
-
-    rows = _build_perf_rows(payload, asm_lines, core=core, mca_version=mca_version)
+    encoded = [record for record in records if record.enc_mask]
+    timed: dict[str, dict[str, list[PerfRow]]] = {}
+    for fill in fills:
+        # RVV takes the element size from vtype, not from the encoding, so the
+        # first word that prints the name of a riscv form is enough.
+        words = {
+            record.db_key: _form_word(record, fill)
+            for record in encoded
+            if arch == "arm" or mnemonics[record.db_key] not in timed.get(record.db_key, ())
+        }
+        decoded = _run_disassemble(dict.fromkeys(words.values()), core, executable=executable_mc)
+        by_asm = time_lines(dict.fromkeys(decoded.values()))
+        if arch == "riscv":
+            # For each line that llvm-mca drops, one later line loses the vtype and
+            # gets the timing of LMUL 8. The second run has no line to drop.
+            by_asm = time_lines(by_asm)
+        for db_key, word in words.items():
+            if row := by_asm.get(decoded.get(word, "")):
+                timed.setdefault(db_key, {}).setdefault(row.mnemonic, []).append(row)
+    rows: dict[str, PerfRow] = {}
+    for db_key, by_name in timed.items():
+        # Some operand bits select another instruction: SSHR with a zero immh
+        # field is MOVI. A form that never prints its own name is an alias
+        # (ASRV prints asr). c.flw prints ld on riscv64, so it is no alias.
+        own_name = by_name.get(mnemonics[db_key])
+        if own_name or not db_key.startswith(_COMPRESSED):
+            rows[db_key] = _span(own_name or next(iter(by_name.values())))
     if not rows:
-        raise LLVMSchedulingError(
-            f"{executable_mca} produced no schedule rows for {core.canonical_id}"
+        raise LLVMSchedulingError(f"no schedule rows for {core.canonical_id}")
+
+    by_mnemonic: dict[str, PerfRow] = {}
+    for record in records:
+        if record.db_key in rows:
+            by_mnemonic.setdefault(record.mnemonic.casefold(), rows[record.db_key])
+    return [
+        replace(row, mnemonic=record.mnemonic, form=record.form)
+        for record in records
+        if (
+            row := rows.get(record.db_key)
+            if record.enc_mask
+            else by_mnemonic.get(record.mnemonic.casefold())
         )
-    return rows
+    ]

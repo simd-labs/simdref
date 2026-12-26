@@ -1,15 +1,12 @@
-"""Drive the llvm-exegesis → llvm-mc → llvm-mca pipeline per core.
+"""Drive the llvm-mc → llvm-mca pipeline per core.
 
-The ingester no longer synthesises per-mnemonic asm snippets. It
-enumerates every LLVM-schedulable opcode per target ``(triple, cpu)``
-via ``llvm-exegesis``, disassembles the captured bytes, and feeds the
-result through ``llvm-mca --instruction-tables=full --json``. Three
-subprocess calls per core replace the ~55,000 calls of the former
-regex-based synthesiser.
+The ingester encodes every catalog form, disassembles it for each
+``(triple, cpu)`` with ``llvm-mc`` and times it with ``llvm-mca
+--instruction-tables=full --json``.
 
 Failure modes:
 
-- ``llvm-mca`` / ``llvm-exegesis`` / ``llvm-mc`` absent or too old:
+- ``llvm-mca`` / ``llvm-mc`` absent or too old:
   :class:`LLVMMcaUnavailable`, which the CLI surfaces with an install
   hint.
 - any subprocess emits non-zero status or unparseable output:
@@ -36,7 +33,7 @@ class LLVMMcaUnavailable(RuntimeError):
     """Raised when a required LLVM binary is missing or too old."""
 
     install_hint: str = (
-        "Install the LLVM toolchain (llvm-mca, llvm-exegesis, llvm-mc) to "
+        "Install the LLVM toolchain (llvm-mca, llvm-mc) to "
         "build the modeled perf catalog:\n"
         "  apt:    sudo apt install llvm\n"
         "  brew:   brew install llvm\n"
@@ -177,20 +174,30 @@ _RISCV_ASM_FORMS: tuple[str, ...] = (
 )
 
 
+# The optional crypto instructions of the Neoverse cores. LLVM leaves them out
+# of -mcpu, the Arm guides time them.
+_NEOVERSE_CRYPTO = "+aes,+sha2,+sha3,+sm4"
+
+
+def cpu_flags(core: CoreSpec) -> list[str]:
+    """The llvm-mc and llvm-mca flags that select *core*."""
+    flags = [f"--mcpu={core.llvm_cpu}"]
+    if core.canonical_id.startswith("neoverse-"):
+        flags.append(f"-mattr={_NEOVERSE_CRYPTO}")
+    return flags
+
+
 def mca_command(core: CoreSpec, executable: str, *, mattr: str | None = None) -> list[str]:
     """Base llvm-mca flags for one asm run; *mattr* adds an opt-in -mattr."""
     cmd = [
         executable,
         "--instruction-tables=full",
         "--json",
-        # llvm-exegesis legitimately emits encodings that are architecturally
-        # "unpredictable" (LDP with Rt2==Rt, writeback with the base in the
-        # destination, etc.). llvm-mca refuses to schedule these by default
-        # — skip them so a small number of special corner cases don't fail
-        # the whole core.
+        # llvm-mca rejects the lines that the CPU does not implement and the
+        # unpredictable encodings (LDP with Rt2 == Rt). They get no value.
         "--skip-unsupported-instructions=any",
         f"--mtriple={core.llvm_triple}",
-        f"--mcpu={core.llvm_cpu}",
+        *cpu_flags(core),
     ]
     if mattr is not None:
         cmd.append(f"-mattr={mattr}")
@@ -280,18 +287,13 @@ def ingest_llvm_mca(
     *,
     cores: Iterable[CoreSpec] | None = None,
     executable: str = "llvm-mca",
-    cache_root: Any = None,
 ) -> tuple[list[PerfRow], str]:
-    """Enumerate LLVM-schedulable opcodes across cores, returning rows + version.
+    """Time the aarch64 and riscv forms of *records*, returning rows + version.
 
-    Each aarch64 / riscv core triggers one llvm-exegesis +
-    llvm-mc + llvm-mca pipeline, cached under ``vendor/perf-cache/``.
-    x86 cores are skipped (scheduling models come from uops.info).
-
-    *records* feeds the riscv compressed rows (``c.*`` / ``cm.*``) to
-    llvm-mca per core via :func:`ingest_compressed_rows`; the pipeline
-    labels those rows as their uncompressed aliases, so they need their
-    own pass.
+    x86 cores are skipped (their data comes from uops.info). The riscv
+    compressed rows (``c.*`` / ``cm.*``) also go through
+    :func:`ingest_compressed_rows`, which enables the compressed families
+    that a core's ``-mcpu`` leaves out.
 
     Raises :class:`LLVMMcaUnavailable` when a required binary is absent
     or too old. Raises :class:`LLVMMcaError` on any pipeline failure —
@@ -308,14 +310,13 @@ def ingest_llvm_mca(
     for core in target_cores:
         if core.architecture == "x86":
             continue
-        rows.extend(
-            llvm_scheduling.collect_core_schedule(
-                core,
-                mca_version=version.raw,
-                cache_root=cache_root,
-            )
+        timed = llvm_scheduling.collect_core_schedule(
+            core, records, mca_version=version.raw, executable_mca=executable
         )
+        rows.extend(timed)
+        forms = {row.form for row in timed}
+        rest = [record for record in records if record.form not in forms]
         rows.extend(
-            ingest_compressed_rows(records, core, mca_version=version.raw, executable=executable)
+            ingest_compressed_rows(rest, core, mca_version=version.raw, executable=executable)
         )
     return rows, version.raw

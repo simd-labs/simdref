@@ -836,7 +836,7 @@ def _llm_timing(arch_details, iclass: str | None = None, operands=None) -> dict[
     measures issue throughput. A call/ret loop harness row, named by
     *iclass*, loses its cpi, uops and ports together.
     """
-    from simdref.annotate import _cpi_for, _latency_for, _per_arch_value, _ports_for
+    from simdref.annotate import _cpi_bounds, _latency_for, _per_arch_value, _ports_for
     from simdref.perf_sources.merge import borrowed_field_sources, slot_kind
 
     if not isinstance(arch_details, dict):
@@ -847,7 +847,7 @@ def _llm_timing(arch_details, iclass: str | None = None, operands=None) -> dict[
         if not isinstance(details, dict):
             continue
         lat = _per_arch_value(details, lambda d: _latency_for(d, operands))
-        cpi = _per_arch_value(details, lambda d: _cpi_for(d, iclass))
+        cpi = _cpi_bounds(details, iclass)[1]
         if lat is None and cpi is None:
             continue
         ports = _ports_for(details, iclass)
@@ -1092,6 +1092,7 @@ def _print_non_interactive_summary(
         arch_perf_tag,
         collect_ports,
         _fmt_num,
+        fmt_arch_cpi,
         fmt_arch_latency,
     )
     from simdref.perf_sources.cores import canonical_core_id
@@ -1180,7 +1181,8 @@ def _print_non_interactive_summary(
             ports_str = ",".join(ports) if ports else "-"
             tag = arch_perf_tag(canonical_arch, lat, cpi, kind)
             lat_text = fmt_arch_latency(rec, canonical_arch, lat)
-            typer.echo(f"  {tag}: lat={lat_text} cpi={_fmt_num(cpi)} ports={ports_str}")
+            cpi_text = fmt_arch_cpi(rec, canonical_arch, cpi)
+            typer.echo(f"  {tag}: lat={lat_text} cpi={cpi_text} ports={ports_str}")
         else:
             summary = aggregate_perf(rec, mode="avg", include_modeled=False)
             if summary.n_archs == 0:
@@ -1771,7 +1773,10 @@ def _llm_schema_payload() -> dict:
                             "properties": {
                                 "lat": {
                                     "type": ["number", "null"],
-                                    "description": "Latency in cycles on this core.",
+                                    "description": (
+                                        "Latency in cycles on this core. This field and cpi hold "
+                                        "the slowest value of a form whose encodings differ."
+                                    ),
                                 },
                                 "cpi": {
                                     "type": ["number", "null"],

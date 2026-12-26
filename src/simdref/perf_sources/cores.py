@@ -23,7 +23,7 @@ class CoreSpec:
 
 
 # llvm target triple per architecture family. Apple cores reuse the Linux
-# AArch64 triple so llvm-exegesis can assemble on a non-Darwin host. The
+# AArch64 triple so llvm-mc can disassemble on a non-Darwin host. The
 # scheduling data we consume is keyed off --mcpu, not --mtriple, so the
 # numbers are identical.
 _TRIPLE = {
