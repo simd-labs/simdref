@@ -827,8 +827,9 @@ def _x86_pick(pool: list[Row], d: dict, imm_unknown: bool = False, text: str = "
     ``imm_unknown``: a fixup placeholder covers the immediate (audit A1), so
     the immzero split cannot narrow and the caller treats its rows as a tie.
     ``text`` is the source line: the iform and the attributes leave M32_1toN
-    and plain memory rows tied, so the ``{1toN}`` spelling splits them. An
-    empty text cannot split them."""
+    and plain memory rows tied, and ``_ER`` / ``_SAE`` and plain register rows,
+    so the ``{1toN}`` and ``{sae}`` spellings split them. An empty text cannot
+    split them."""
     cur = list(pool)
 
     def filt(stage_ok, pred):
@@ -858,7 +859,8 @@ def _x86_pick(pool: list[Row], d: dict, imm_unknown: bool = False, text: str = "
         not imm_unknown and any("immzero" in row.split_attrs for row in cur),
         lambda a: a.get("immzero", "1" if imm_zero else "0") == ("1" if imm_zero else "0"),
     )
-    masked = any(reg.startswith("K") and reg != "K0" for reg in d["regs"])
+    # A compare lists its destination mask before its write mask.
+    masked = next((reg for reg in reversed(d["regs"]) if reg.startswith("K")), "K0") != "K0"
     filt(
         any("mask" in row.split_attrs for row in cur),
         lambda a: a.get("mask", "1" if masked else "0") == ("1" if masked else "0"),
@@ -867,10 +869,11 @@ def _x86_pick(pool: list[Row], d: dict, imm_unknown: bool = False, text: str = "
         any("zeroing" in row.split_attrs for row in cur),
         lambda a: a.get("zeroing", "1" if d["zero"] else "0") == ("1" if d["zero"] else "0"),
     )
-    if text and len(cur) > 1:
-        picked = [row for row in cur if ("_1to" in row.key) == ("{1to" in text)]
-        if picked:
-            cur = picked
+    for spelled, marks in (("{1to", ("_1to",)), ("sae}", ("_ER", "_SAE"))):
+        if text and len(cur) > 1:
+            picked = [row for row in cur if any(m in row.key for m in marks) == (spelled in text)]
+            if picked:
+                cur = picked
     return cur
 
 

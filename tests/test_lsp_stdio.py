@@ -443,10 +443,10 @@ class LspEndToEndTests(unittest.TestCase):
         broadcast = "vaddps zmm0, zmm1, dword ptr [rbx]{1to16}\n"
         self.server.open(uri, "nasm", good + broadcast)
         hints = {h["position"]["line"]: h["label"] for h in self.server.hints(uri)}
-        # Both lines read 3 operands and get the plain 3-operand vaddps hint. Without
-        # the {} fix the "{1to16}" stays silent and the broadcast line reads 4 operands.
-        self.assertIn("Add Packed Single Precision Floating-Point Values", hints[0])
-        self.assertEqual(hints[0], hints[1], "a {...} group must not change the operand count")
+        # Both lines read 3 operands and get a 3-operand vaddps hint. Without the {}
+        # fix the "{1to16}" stays silent and the broadcast line reads 4 operands.
+        self.assertEqual(hints[1], "Add Packed Single Precision Floating-Point Values.")
+        self.assertEqual(hints[0], f"Masked {hints[1]}")
 
     def test_hint_zero_operand_mnemonic_gets_the_zero_operand_summary(self):
         # MOVSD_XMM matches in no operand count for a bare "movsd" line. The hint must

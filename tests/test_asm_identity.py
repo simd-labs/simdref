@@ -533,6 +533,28 @@ class TestX86SplitStages:
             self._pick(tmp_path, "62f16c4958c1", "vaddps %zmm1, %zmm2, %zmm0{%k1}", attrs) == "Q-0"
         )
 
+    def test_mask_stage_reads_the_write_mask_not_the_destination(self, tmp_path):
+        attrs = [("M-1", {"mask": "1"}), ("M-0", {"mask": "0"})]
+        cases = [
+            ("62f1fd48c2c901", "vcmpltpd %zmm1, %zmm0, %k1", "M-0"),
+            ("62f1fd4ac2c901", "vcmpltpd %zmm1, %zmm0, %k1{%k2}", "M-1"),
+        ]
+        for hexes, line, expect in cases:
+            assert self._pick(tmp_path, hexes, line, attrs) == expect, line
+
+    def test_rounding_and_sae_spelling_splits_the_tie(self, tmp_path):
+        cases = [
+            ("62f16c4858c1", "vaddps %zmm1, %zmm2, %zmm0", "VADDPS"),
+            ("62f16c1858c1", "vaddps {rn-sae}, %zmm1, %zmm2, %zmm0", "VADDPS_ER"),
+            ("62f16c485fc1", "vmaxps %zmm1, %zmm2, %zmm0", "VMAXPS"),
+            ("62f16c185fc1", "vmaxps {sae}, %zmm1, %zmm2, %zmm0", "VMAXPS_SAE"),
+        ]
+        for hexes, line, expect in cases:
+            name = line.split()[0].upper()
+            special = f"{name}_{'ER' if name == 'VADDPS' else 'SAE'}"
+            attrs = [(f"{special} (ZMM, ZMM, ZMM)", {}), (f"{name} (ZMM, ZMM, ZMM)", {})]
+            assert self._pick(tmp_path, hexes, line, attrs) == f"{expect} (ZMM, ZMM, ZMM)", line
+
     def test_unknown_agen_token_is_a_reason(self, tmp_path):
         # An unknown or empty agen token reports one no-row reason, never raises.
         from simdref.asm_identity import _xed_facts
