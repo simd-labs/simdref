@@ -1180,7 +1180,7 @@ def _print_non_interactive_summary(
             ports_str = ",".join(ports) if ports else "-"
             tag = arch_perf_tag(canonical_arch, lat, cpi, kind)
             lat_text = fmt_arch_latency(rec, canonical_arch, lat)
-            typer.echo(f"  {tag}: lat={lat_text}c cpi={_fmt_num(cpi)} ports={ports_str}")
+            typer.echo(f"  {tag}: lat={lat_text} cpi={_fmt_num(cpi)} ports={ports_str}")
         else:
             summary = aggregate_perf(rec, mode="avg", include_modeled=False)
             if summary.n_archs == 0:

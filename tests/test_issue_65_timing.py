@@ -9,7 +9,13 @@ from __future__ import annotations
 import json
 
 from simdref import annotate as annotate_mod
-from simdref.annotate import AnnotateOptions, annotate_stream, arch_latency, format_annotation
+from simdref.annotate import (
+    AnnotateOptions,
+    _append_row,
+    annotate_stream,
+    arch_latency,
+    format_annotation,
+)
 from simdref.display import measurement_rows
 from simdref.models import InstructionRecord
 
@@ -204,3 +210,47 @@ def test_store_address_pair_counts_as_read_start(monkeypatch):
     rec = _annotate_json(monkeypatch, STOSW_M16_SKL, "stosw %ax,(%rdi)", "SKL")
     assert rec["latency"] == 6.0
     assert "lat=6.0c" in rec["annotation"]
+
+
+# VADDPD (YMM, YMM, M256) and VMOVUPD (M256, YMM) on ZEN4. The loop-carried
+# path of the add is 3 cycles; the store has no register result.
+VADDPD_M256_ZEN4 = _record(
+    "VADDPD (YMM, YMM, M256)",
+    [_reg(1, r=False, w=True), _reg(2), {"idx": "3", "type": "mem", "r": "1"}],
+    "ZEN4",
+    [
+        {"start_op": "2", "target_op": "1", "cycles": "3"},
+        {"start_op": "3", "target_op": "1", "cycles_addr": "11", "cycles_mem": "12"},
+    ],
+)
+VMOVUPD_M256_ZEN4 = _record(
+    "VMOVUPD (M256, YMM)",
+    [{"idx": "1", "type": "mem", "w": "1"}, _reg(2)],
+    "ZEN4",
+    [
+        {"start_op": "1", "target_op": "1", "cycles_addr": "11"},
+        {"start_op": "2", "target_op": "1", "cycles": "9"},
+    ],
+)
+
+
+def test_load_form_names_the_register_latency(monkeypatch):
+    rec = _annotate_json(monkeypatch, VADDPD_M256_ZEN4, "vaddpd (%rax),%ymm1,%ymm0", "ZEN4")
+    assert rec["annotation"].startswith("lat=12.0c (reg 3.0c) cpi=0.50 ")
+    assert (rec["latency"], rec["latency_register"]) == (12.0, 3.0)
+    assert "latency_store_forward" not in rec
+
+
+def test_store_form_names_the_store_forward(monkeypatch):
+    rec = _annotate_json(monkeypatch, VMOVUPD_M256_ZEN4, "vmovupd %ymm0,(%rax)", "ZEN4")
+    assert rec["annotation"].startswith("lat=11.0c (store forward) cpi=0.50 ")
+    assert (rec["latency"], rec["latency_store_forward"]) == (11.0, True)
+    assert "latency_register" not in rec
+
+
+def test_latency_path_text_is_replaced_on_a_rerun():
+    for record in (VADDPD_M256_ZEN4, VMOVUPD_M256_ZEN4):
+        row = format_annotation(
+            record, performance=True, docs=False, arch="ZEN4", agg="avg", include_modeled=False
+        )
+        assert _append_row(f"\tinsn   # {row}", "new") == "\tinsn   # new"

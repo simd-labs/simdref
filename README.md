@@ -107,6 +107,10 @@ isa annotate hello_simd.s --arch skylake-x -o - # stdout, skylake-x only
 The annotator adds a trailing comment with the summary, latency, and CPI to
 each instruction line. The output stays valid assembly.
 
+With `--arch`, `lat=12.0c (reg 3.0c)` gives the latency from the memory operand,
+then the latency from the register operands. `(store forward)` marks the time of a
+store plus the load that reads the value back.
+
 ## Commands
 
 `isa --help` groups commands into Commands and Dev commands.

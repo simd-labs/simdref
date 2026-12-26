@@ -1222,11 +1222,19 @@ def arch_latency_range(record: InstructionRecord, arch: str) -> tuple[float, flo
 
 
 def fmt_arch_latency(record: InstructionRecord, arch: str, lat: float | None) -> str:
-    """The latency text of a pinned row: ``MIN-MAX`` for a stored range, else ``lat``."""
+    """The latency text of a pinned row: ``MIN-MAXc`` for a stored range, else ``latc``.
+
+    A memory form adds the register latency or names the store forward."""
     lat_range = arch_latency_range(record, arch)
-    if lat_range is None:
-        return _fmt_num(lat)
-    return f"{_fmt_num(lat_range[0])}-{_fmt_num(lat_range[1])}"
+    text = _fmt_num(lat) if lat_range is None else "-".join(map(_fmt_num, lat_range))
+    register, store_forward = _latency_split(record, arch)
+    if register is not None:
+        return f"{text}c (reg {_fmt_num(register)}c)"
+    return f"{text}c (store forward)" if store_forward else f"{text}c"
+
+
+def _latency_split(record: InstructionRecord, arch: str) -> tuple[float | None, bool]:
+    return perf.latency_split((record.arch_details or {}).get(arch) or {}, record.operand_details)
 
 
 def _cpi_for(details: dict[str, Any], iclass: str | None = None) -> list[str]:
@@ -1510,8 +1518,8 @@ def format_annotation(
                 tag = f"[avg of {summary.n_archs} archs, {summary.source_kind}]"
             else:
                 tag = f"[{agg} of {summary.n_archs} archs, {summary.source_kind}]"
-            lat_text = _fmt_num(lat)
-        perf_frag = f"lat={lat_text}c cpi={_fmt_num(cpi)}{uops_frag} {tag}"
+            lat_text = f"{_fmt_num(lat)}c"
+        perf_frag = f"lat={lat_text} cpi={_fmt_num(cpi)}{uops_frag} {tag}"
         parts.append(perf_frag)
     return " | ".join(parts)
 
@@ -1536,7 +1544,7 @@ class AnnotateOptions:
 
 
 # A generated suffix is only what the renderer itself emits: one of the
-# fixed markers, or a perf row "<summary> | lat=<n>c cpi=<n>[ uops=<n>]
+# fixed markers, or a perf row "<summary> | lat=<n>c[ (<path>)] cpi=<n>[ uops=<n>]
 # <tag>". A looser shape test deletes foreign comments (round-2 review).
 # The tag alternatives below are exactly what the renderer writes:
 # "[no data]" (1507), "[missing:<arch>]" / "[<arch>, <kind>]"
@@ -1563,6 +1571,7 @@ _TAG = (
 )
 _ROW_GRAMMAR = re.compile(
     rf"(?:.* \| )?lat=(?:-?[0-9]+\.[0-9]{{1,2}}(?:--?[0-9]+\.[0-9]{{1,2}})?|-)c"
+    r"(?: \((?:reg [0-9]+\.[0-9]{1,2}c|store forward)\))?"
     rf" cpi=(?:-?[0-9]+\.[0-9]{{1,2}}|-)(?: uops=[0-9]+(?: microcoded)?)? {_TAG}"
 )
 
@@ -1767,6 +1776,11 @@ def _annotate_instruction(
         if lat_range is not None:
             # "latency" keeps the max; the stored min-max range rides beside it.
             json_record["latency_min"], json_record["latency_max"] = lat_range
+        register, store_forward = _latency_split(record, opts.arch)
+        if register is not None:
+            json_record["latency_register"] = register
+        if store_forward:
+            json_record["latency_store_forward"] = True
         # A single core is pinned, so its uop count is well defined. In the
         # aggregate case the count differs per core and both fields stay out.
         uops_val, microcoded_val = _uops_for(

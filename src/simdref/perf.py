@@ -191,6 +191,36 @@ def latency_bounds(
     return high_max, high_max
 
 
+def latency_split(
+    details: dict[str, Any], operands: list[dict[str, Any]] | None
+) -> tuple[float | None, bool]:
+    """What the value of :func:`latency_bounds` measures on a memory form.
+
+    Returns ``(register latency, store forward)``. The first is set when the
+    value comes from the load and a register source has a smaller latency.
+    The second is true when the value is a store plus the load that reads it
+    back, the only way to time a store.
+    """
+    bounds = latency_bounds(details, operands)
+    memory = {str(op.get("idx")) for op in operands or [] if op.get("type") == "mem"}
+    if bounds is None or not memory:
+        return None, False
+
+    def largest(skip: tuple[str, ...]) -> float:
+        kept = [
+            lat
+            for lat in details.get("latencies") or []
+            if not any(str(lat.get(end)) in memory for end in skip)
+        ]
+        found = latency_bounds({"latencies": kept}, operands)
+        return float(found[1]) if found else -1.0
+
+    if largest(("target_op",)) < float(bounds[1]):
+        return None, True
+    register = largest(("start_op", "target_op"))
+    return (register if 0 <= register < float(bounds[1]) else None), False
+
+
 def best_numeric(values: list[str]) -> str:
     """Return the smallest numeric string from *values*, or ``"-"`` if empty.
 
