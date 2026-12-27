@@ -1513,7 +1513,8 @@ def isa_by_acceptance(lines: list[str]) -> tuple[list[str | None], str | None]:
     riscv64). A line one triple alone accepts takes that family. A line
     several triples accept takes the document majority of the singly
     accepted lines. An entry stays None when no strict majority exists or
-    llvm-mc is missing, and the caller keeps its old vote then. ``lines``
+    llvm-mc is missing, and the caller keeps its old vote then. An entry is
+    ``""`` when no triple accepts the line. ``lines``
     holds instruction text (mnemonic and operands) with objdump columns
     and symbol annotations already stripped.
     """
@@ -1537,7 +1538,7 @@ def isa_by_acceptance(lines: list[str]) -> tuple[list[str | None], str | None]:
             # the batch majority names the line's family only when the line's own assemblers accept it
             out.append(majority if majority in families else None)
         else:
-            out.append(None)
+            out.append("")
     return out, majority
 
 

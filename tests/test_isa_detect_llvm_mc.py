@@ -204,6 +204,51 @@ def test_helper_declines_without_the_tool(monkeypatch):
     assert majority is None
 
 
+@pytest.mark.parametrize(
+    ("line", "operands"),
+    [
+        ("addq $8, %rax    #11.3", "$8, %rax"),
+        ("vaddps ymm0, ymm1, ymm2 #7.3[spill]", "ymm0, ymm1, ymm2"),
+        ("ret       #22.1", ""),
+        ("jb ..B1.2  # Prob 82%   #11.3", "..B1.2"),
+        ("fmov v0.2d, #1.0", "v0.2d, #1.0"),
+        ("fmov v0.2d,#1.0", "v0.2d,#1.0"),
+        ("add x0, x1, x2, lsl #3", "x0, x1, x2, lsl #3"),
+        ("add x0, x0, #:lo12:sym", "x0, x0, #:lo12:sym"),
+        ("ldur x0, [x1, #-8]", "x0, [x1, #-8]"),
+        ("svc #0", "#0"),
+    ],
+)
+def test_a_source_position_is_a_comment_and_an_immediate_is_not(line, operands):
+    assert parse_asm_line(line).operands == operands
+
+
+@needs_tool
+def test_an_aarch64_line_that_llvm_mc_rejects_names_no_form(monkeypatch):
+    rows = _rows(
+        ("ADD", "ADD (Zd.T, Zn.T, Zm.T)", "Add vectors.", "arm"),
+        ("ADRP", "ADRP (Xd, Xn)", "Form a page address.", "arm"),
+        ("MOV", "MOV (Zd.T, Rn)", "Move a register to a vector.", "arm"),
+    )
+    text = (
+        "add z0.s, z1.s, z2.s\n"
+        "add z0.s, z1.s, z2.s  # lat=1.0c cpi=0.50 [neoverse-v2, modeled]\n"
+        "add z0.s, z1.d, z2.s\n"
+        "mov z0.s, #1.0\n"
+        "adrp x0, _g@PAGE\n"
+    )
+    for isa in (None, "arm"):
+        records = _annotate_json(text, rows, monkeypatch, isa=isa)
+        assert [rec.get("summary") for rec in records] == [
+            "Add vectors.",
+            "Add vectors.",  # the comment of an earlier run is no operand
+            None,
+            None,
+            "Form a page address.",  # legal, but only for a Mach-O target
+        ]
+        assert [rec["known"] for rec in records] == [True, True, False, False, True]
+
+
 def test_dead_env_var_path_falls_back_to_the_register_vote(monkeypatch):
     # A dead SIMDREF_LLVM_MC path must degrade to the register vote, the
     # same answer a missing tool gives.

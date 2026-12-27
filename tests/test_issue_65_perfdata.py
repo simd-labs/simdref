@@ -447,6 +447,8 @@ def test_m8_warns_when_pinned_arch_has_no_rows(tmp_path, monkeypatch):
     )
     assert warned.exit_code == 0, warned.output
     assert "warning: no timing data for GNR in this catalog" in warned.output
+    assert "warning: llvm-mc is missing" in warned.output
+    monkeypatch.setattr("simdref.asm_identity._tool_path", lambda *args: "/usr/bin/false")
     quiet = runner.invoke(
         cli_mod.app,
         ["annotate", "-", "--arch", "skylake", "--format", "json"],
@@ -454,3 +456,4 @@ def test_m8_warns_when_pinned_arch_has_no_rows(tmp_path, monkeypatch):
     )
     assert quiet.exit_code == 0, quiet.output
     assert "warning: no timing data" not in quiet.output
+    assert "warning: llvm-mc is missing" not in quiet.output

@@ -1269,6 +1269,7 @@ def annotate(
 
     With no positional argument, launches the TUI on the Annotate tab."""
     from simdref.annotate import AnnotateOptions, annotate_stream
+    from simdref.asm_identity import _tool_path
 
     if input_path is None:
         ensure_runtime()
@@ -1351,6 +1352,13 @@ def annotate(
         fmt=fmt,
         track_positions=track_positions,
     )
+
+    if _tool_path("SIMDREF_LLVM_MC", "llvm-mc") is None:
+        err_console.print(
+            "[bold yellow]warning:[/bold yellow] llvm-mc is missing, so a row can name "
+            "another form of the instruction (set SIMDREF_LLVM_MC)",
+            style="yellow",
+        )
 
     stats: dict[str, int] = {}
     with open_db(SQLITE_PATH) as conn:

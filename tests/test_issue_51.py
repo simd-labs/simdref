@@ -26,12 +26,6 @@ FIXTURES = Path(__file__).parent / "fixtures" / "issue_51"
 STDIN_REPRO = (FIXTURES / "aarch64_stdin.s").read_text()
 OBJDUMP_REPRO = (FIXTURES / "aarch64_objdump.s").read_text()
 
-X86_SUMMARIES = [
-    "Load Segment Limit.",
-    "Return From Procedure.",
-    "Move 16-bit operands.",
-]
-
 
 def _rows() -> list[InstructionRecord]:
     return [
@@ -116,7 +110,12 @@ def test_stdin_repro_joins_arm_rows(tmp_path, monkeypatch):
 def test_isa_x86_pin_keeps_x86_rows(tmp_path, monkeypatch):
     _no_identity(monkeypatch)
     records = _run_json(tmp_path, STDIN_REPRO, isa="x86")
-    assert [record["summary"] for record in records] == X86_SUMMARIES
+    # "lsl x9, x9, #2" has an immediate, and LSL (R16, R16) takes none.
+    assert [record.get("summary") for record in records] == [
+        None,
+        "Return From Procedure.",
+        "Move 16-bit operands.",
+    ]
 
 
 def test_objdump_file_format_line_names_the_isa(tmp_path, monkeypatch):

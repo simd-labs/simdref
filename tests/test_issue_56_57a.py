@@ -254,7 +254,7 @@ class A64AnnotateTest(unittest.TestCase):
         return {record["mnemonic"]: record for record in records}
 
     def test_issue_56_repro_lines_get_arm_summaries(self) -> None:
-        lines = ["movi d0, #0", "fmla s0, s1, s2", "ld4 {v0.4s}, [x0]", "ldp x0, x1, [sp]"]
+        lines = ["movi d0, #0", "fmla s0, s1, s2", "ld4 {v0.4s-v3.4s}, [x0]", "ldp x0, x1, [sp]"]
         by_mnemonic = self._annotate_json(lines)
         for mnemonic, summary in EXPECTED_SUMMARIES.items():
             record = by_mnemonic.get(mnemonic.lower())

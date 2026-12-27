@@ -432,8 +432,11 @@ def _parse_objdump_instr(line: str) -> tuple[int | None, str, str | None] | None
 
 def _split_comment(text: str) -> tuple[str, str]:
     """Split AT&T ``#`` trailing comment off; returns (head, comment)."""
-    head, sep, comment = text.partition("#")
-    return head, (sep + comment if sep else "")
+    # "#1" and "#:lo12:x" are AArch64 immediates. An x86 compiler writes the
+    # source position "#12.5" after the last operand, where no comma precedes it.
+    match = re.search(r"#(?!-?[0-9:])|(?<=[^,\s])\s+#(?=[0-9]+\.[0-9])", text)
+    cut = match.end() - 1 if match else len(text)
+    return text[:cut], text[cut:]
 
 
 def parse_asm_line(line: str, *, track_positions: bool = False) -> AsmLine:
@@ -1143,18 +1146,14 @@ def _record_takes_line(record: InstructionRecord, operands: str) -> bool:
     (the zero-idiom rows) constrains nothing, and an input the classifier
     gave no class constrains nothing. Register and memory classes ride each
     other here exactly like the form pick, so the only hard mismatch is an
-    immediate input against a key operand that accepts no immediate: on an
-    undecided line that pick is a foreign borrow, not an answer (a bare
-    "1, 2, 3" never names a register-class row, issue #65 B2). A decided
-    line named its family already, so only the undecided line is judged.
+    immediate input against a key operand that accepts no immediate: that
+    pick is a foreign borrow, not an answer (a bare "1, 2, 3" never names a
+    register-class row, issue #65 B2).
     """
     ops = operands_of_key(record.key)
     if not ops:
         return True
-    arch, classes, _reverse, _weak = _classify_line(operands, False)
-    if arch:
-        # A decided line named its family; the family-pinned pick stands.
-        return True
+    _arch, classes, _reverse, _weak = _classify_line(operands, False)
     if "%" in operands or "$" in operands:
         # AT&T lists sources first and key operands are in Intel order, so
         # the classes flip to meet the key (the rule pick_record's slots
@@ -1712,7 +1711,8 @@ def _annotate_instruction(
     ``--isa`` counts as one). None marks a neutral line in auto mode: the
     stream family answers first, then the family that holds rows. ``foreign``
     marks a line whose operands parse as no supported arch's operands
-    (PPC, MIPS, ARM32): no supported family's rows answer it (issue #65 B2/B6).
+    (PPC, MIPS, ARM32), or an AArch64 line that llvm-mc rejects: no supported
+    family's rows answer it (issue #65 B2/B6).
     """
     if stats is not None:
         stats["parsed"] = stats.get("parsed", 0) + 1
@@ -1881,9 +1881,9 @@ def annotate_stream(
         for index, line in enumerate(stripped)
     ]
     # Byte identity per instruction line. llvm-mc sees the raw instruction
-    # text after the objdump address and byte columns and the <sym> suffix
-    # are stripped; the trailing comment stays so each assembler applies its
-    # own comment rule (an AArch64 "#2" immediate is not a comment).
+    # text after the objdump address and byte columns, the <sym> suffix and
+    # the "#" comment are stripped: AArch64 has no such comment, and llvm-mc
+    # rejects the rows that an earlier run wrote.
     items: list[tuple[int, str]] = []
     byte_columns: list[str | None] = []
     for index, parsed in enumerate(parsed_lines):
@@ -1891,7 +1891,7 @@ def annotate_stream(
             continue
         obj = records.get(index)
         text = obj[2] if obj is not None else parsed.raw
-        items.append((index, _drop_symbol_target(text).strip()))
+        items.append((index, _drop_symbol_target(_split_comment(text)[0]).strip()))
         byte_columns.append(obj[3] if obj is not None else None)
     identity = {
         index: key
@@ -1907,6 +1907,12 @@ def annotate_stream(
         )
         if key
     }
+    families, majority = isa_by_acceptance([text for _index, text in items])
+    # A line that no assembler accepts names no form.
+    # shortcut: a Mach-O "@PAGE" line keeps the mnemonic pick, spell it the ELF way if names matter
+    rejected = {
+        index for (index, text), family in zip(items, families) if family == "" and "@" not in text
+    }
     auto_isa = opts.isa not in ("x86", "arm", "riscv")
     line_family: dict[int, str] = {}
     foreign: set[int] = set()
@@ -1914,8 +1920,6 @@ def annotate_stream(
         # Assembler acceptance decides each line's family: one llvm-mc run
         # per candidate triple. The register vote below is the fallback when
         # llvm-mc is missing or a line no triple accepts.
-        probe_texts = [text for _index, text in items]
-        families, majority = isa_by_acceptance(probe_texts)
         line_family = {index: family for (index, _text), family in zip(items, families) if family}
         # The line's own parse names foreign architectures (PPC/MIPS/ARM32):
         # those lines borrow no rows from a supported family (issue #65 B2/B6).
@@ -1965,6 +1969,7 @@ def annotate_stream(
             # A pin forces one family; auto mode splits the batch per line,
             # the assembler verdict first and the register vote as fallback.
             line_isa = line_family.get(index) or _line_isa(f"{parsed.mnemonic} {parsed.operands}")
+        no_form = foreign if line_isa is None else rejected if line_isa == "arm" else ()
         out_line, record = _annotate_instruction(
             parsed,
             opts,
@@ -1975,7 +1980,7 @@ def annotate_stream(
             line_isa=line_isa,
             line_number=index + 1,
             identity_cache=identity_cache,
-            foreign=index in foreign if line_isa is None else False,
+            foreign=index in no_form,
         )
         if collecting_json:
             if record is not None:
