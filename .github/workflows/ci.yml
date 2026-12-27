@@ -157,14 +157,6 @@ jobs:
           VERSION=$(python -c "import tomllib,pathlib; print(tomllib.loads(pathlib.Path('pyproject.toml').read_text())['project']['version'])")
           echo "data_tag=data-v${VERSION}" >> "$GITHUB_OUTPUT"
 
-      - name: Package perf cache
-        run: |
-          if [ -d vendor/perf-cache ]; then
-            tar --zstd -cf perf-cache.tar.zst -C vendor perf-cache
-          else
-            : > perf-cache.tar.zst
-          fi
-
       - name: Package web-data export
         # web/ is simdref export's JSON output (schema_version + search
         # indices). Zipped because a GitHub release asset must be one file.
@@ -177,7 +169,6 @@ jobs:
           path: |
             data/derived/catalog.msgpack
             data/derived/catalog.db
-            perf-cache.tar.zst
             web-data.zip
             web
 
@@ -342,7 +333,6 @@ jobs:
           files: |
             data/derived/catalog.msgpack
             data/derived/catalog.db
-            perf-cache.tar.zst
             web-data.zip
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -357,7 +347,6 @@ jobs:
           files: |
             data/derived/catalog.msgpack
             data/derived/catalog.db
-            perf-cache.tar.zst
             web-data.zip
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
