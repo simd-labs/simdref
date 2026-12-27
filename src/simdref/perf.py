@@ -162,9 +162,11 @@ def latency_bounds(
     and index registers, which every memory access reads. Such a pair
     counts as read-start whatever the memory operand flags say. When no
     kept pair has data, the function returns ``None`` and the caller keeps
-    its own value. ``high`` is the largest value over the remaining pairs,
-    memory and address paths included: the figure uops.info and llvm-mca
-    give for the instruction. ``low`` is the smallest lower bound when a
+    its own value. A pair that ends at the flags counts only when no other
+    result has data: a register chain never waits for the flags, which
+    ``SHL (R64, CL)`` on Zen 4 writes 15 cycles after the register.
+    ``high`` is the largest value over the remaining pairs, memory and
+    address paths included. ``low`` is the smallest lower bound when a
     pair stores a ``min-max`` range, else ``high``. Returns ``None`` when
     no pair has a numeric value.
     """
@@ -177,6 +179,12 @@ def latency_bounds(
         for lat in latencies
         if str(lat.get("start_op")) not in write_only or _starts_at_address(lat)
     ]
+    flags = {str(op.get("idx")) for op in operands or [] if op.get("type") == "flags"}
+    kept = [
+        lat
+        for lat in kept
+        if str(lat.get("target_op")) not in flags and latency_cycle_values([lat])
+    ] or kept
     spans: list[tuple[str, str]] = []
     for value in latency_cycle_values(kept):
         low, _, high = str(value).partition("-")

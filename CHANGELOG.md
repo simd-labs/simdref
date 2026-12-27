@@ -20,6 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - `annotate` names the correct form of 512-bit register lines, unmasked compares, AArch64 aliases such as `lsl` and `mov`, and Intel lines in a file with a `$` in a symbol name.
+- The latency of an x86 row is that of its register or memory result, not of the flags. `shl %cl, %rax` on Zen 4 shows 1 cycle, not 16, and `and`, `or` and `xor` on Alder Lake P-cores show 1 cycle, not 2.
 - `annotate` uses the same-register timing for zero idioms such as `xor eax, eax`.
 - `annotate` shows `??` for an AArch64 line that `llvm-mc` rejects, and prints a warning when `llvm-mc` is missing.
 - x86 rows without a uops.info title have a summary that says what they do.

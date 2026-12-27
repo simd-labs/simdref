@@ -121,9 +121,9 @@ def test_m7_zero_pair_beside_a_real_pair_does_not_win():
     assert arch_latency(rec, "ZEN4") == 8.0
 
 
-# ADD (R64, I8) on ADL-P: pairs 0 and 1, uops 0 in the source.
-# llvm-mca-23 -mcpu=alderlake: addq $7, %rbx uops 0, latency 1.
-def test_m7_add_immediate_shows_one_cycle():
+# ADD (R64, I8) on ADL-P: register pair 0, flags pair 1, uops 0 in the source.
+# A chain of addq $8, %rcx runs at 0.17 cycles each on a Core Ultra 7 155H P-core.
+def test_m7_add_immediate_shows_the_register_result():
     rec = _record(
         "ADD (R64, I8)",
         [
@@ -141,7 +141,21 @@ def test_m7_add_immediate_shows_one_cycle():
     out = format_annotation(
         rec, performance=True, docs=False, arch="ADL-P", agg="avg", include_modeled=False
     )
-    assert out.startswith("lat=1.0c cpi=0.20 uops=0 ")
+    assert out.startswith("lat=0.0c cpi=0.20 uops=0 ")
+
+
+# uops.info pairs of SHL (R64, CL) on ZEN4 and of TEST (R64, R64), which writes flags only.
+def test_the_flags_count_only_when_they_are_the_only_result():
+    flags = {"idx": "3", "type": "flags", "w": "1"}
+    register = {"start_op": "1", "target_op": "1", "cycles": "1"}
+    late_flags = {"start_op": "1", "target_op": "3", "cycles": "16"}
+    shl = _record(
+        "SHL (R64, CL)", [_reg(1, w=True), _reg(2), flags], "ZEN4", [register, late_flags]
+    )
+    assert arch_latency(shl, "ZEN4") == 1.0
+    assert measurement_rows(shl)[0]["latency"] == "1"
+    test = _record("TEST (R64, R64)", [_reg(1), _reg(2), flags], "ZEN4", [late_flags])
+    assert arch_latency(test, "ZEN4") == 16.0
 
 
 # DIV (R64) on SKL stores five min-max pairs: 35-90, 34-88, 32-87, 5-75, 5-73.
