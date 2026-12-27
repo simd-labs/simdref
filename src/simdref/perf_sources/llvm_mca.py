@@ -25,7 +25,7 @@ from simdref.models import InstructionRecord
 from simdref.perf_sources.cores import CANONICAL_CORES, CoreSpec, perf_architecture
 from simdref.perf_sources.merge import PerfRow, fmt_cycles
 
-LLVM_MCA_MIN_VERSION: int = 18  # JSON output stabilised in LLVM 18.
+LLVM_MCA_MIN_VERSION: int = 21  # the first with --instruction-tables=full
 LLVM_MCA_CITATION = "https://llvm.org/docs/CommandGuide/llvm-mca.html"
 
 
@@ -35,7 +35,7 @@ class LLVMMcaUnavailable(RuntimeError):
     install_hint: str = (
         "Install the LLVM toolchain (llvm-mca, llvm-mc) to "
         "build the modeled perf catalog:\n"
-        "  apt:    sudo apt install llvm\n"
+        "  apt:    LLVM 21+ from https://apt.llvm.org\n"
         "  brew:   brew install llvm\n"
         "  conda:  conda install -c conda-forge llvm-tools\n"
         "Or download the pre-built release artifact: simdref update"

@@ -124,7 +124,7 @@ See above. All rows carry `source_kind="measured"`.
 
 ### LLVM scheduling models: llvm-mc, llvm-mca (AArch64, RISC-V, modeled)
 
-- Binaries: `llvm-mc`, `llvm-mca`, LLVM 18+.
+- Binaries: `llvm-mc`, `llvm-mca`, LLVM 21+. Older versions reject `--instruction-tables=full`.
 - Driver: `src/simdref/perf_sources/llvm_scheduling.py`, three steps per canonical core:
   1. Each catalog form gives encodings of itself: each vector length and element size, equal and distinct registers, and random operand bits.
   1. `llvm-mc --disassemble` turns the encodings into assembly for the core.

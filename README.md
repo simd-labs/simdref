@@ -37,7 +37,7 @@ catalog download does not use `llvm-mca`. Python 3.11 or newer is
 necessary. The plain `pip install simdref` covers queries, the LSP and
 `isa update`. `isa build` uses the ingest extra:
 `pip install 'simdref[ingest]'`, or `uv tool install 'simdref[ingest]'`
-with uv. Only `isa build` uses `llvm-mca` 18+ on `PATH`.
+with uv. Only `isa build` uses `llvm-mca` 21+ on `PATH`.
 
 Set `SIMDREF_DATA_DIR` to move the catalog data directory (default `$XDG_DATA_HOME/simdref`, or `~/.local/share/simdref` on Linux; the editable install uses `data/derived`).
 Set `SIMDREF_DB_IMMUTABLE=1` to open the catalog with no file locks (for file systems where `flock`/`fcntl` fail, e.g. NFS with `local_lock=none`).
@@ -135,7 +135,7 @@ Dev commands
 
 | Command                          | Description                                                                   |
 | -------------------------------- | ----------------------------------------------------------------------------- |
-| `isa build`                      | Rebuild the catalog from upstream, needs `simdref[ingest]` and `llvm-mca` 18+ |
+| `isa build`                      | Rebuild the catalog from upstream, needs `simdref[ingest]` and `llvm-mca` 21+ |
 | `isa export`                     | Export the site-data JSON for the `simdref-web` repo                          |
 | `isa completion install [SHELL]` | Install shell completion into the user profile                                |
 | `isa completion show [SHELL]`    | Print the completion script                                                   |
@@ -186,7 +186,7 @@ git clone https://github.com/simd-labs/simdref.git
 cd simdref
 python3 -m venv .venv
 .venv/bin/pip install -e '.[ingest]'
-.venv/bin/isa build          # needs llvm-mca 18+
+.venv/bin/isa build          # needs llvm-mca 21+
 .venv/bin/python -m pytest tests/ -v
 ```
 
