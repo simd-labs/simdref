@@ -7,8 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `annotate` shows the register latency of a load form beside its largest latency, and names the store-forward time of a store. The JSON output has `latency_register`, `latency_store_forward`, `cpi_min` and `cpi_max`.
+
+### Changed
+
+- AArch64 and RISC-V rows have the timing of their own form. When the element sizes of one form differ, the row shows a range such as `lat=10.0-15.0c`. The new timing is in the next release catalog, after `isa update`.
+- `annotate` is about 1.3 times as fast on x86 files of 1e5 lines.
+- `isa build` needs LLVM 21 or later.
+
 ### Fixed
 
+- `annotate` names the correct form of 512-bit register lines, unmasked compares, AArch64 aliases such as `lsl` and `mov`, and Intel lines in a file with a `$` in a symbol name.
+- `annotate` uses the same-register timing for zero idioms such as `xor eax, eax`.
+- `annotate` shows `??` for an AArch64 line that `llvm-mc` rejects, and prints a warning when `llvm-mc` is missing.
+- x86 rows without a uops.info title have a summary that says what they do.
+- `isa` ends without a traceback when the reader closes the pipe, for example `isa VPERMD | head -3`.
+- TUI: the footer keys work from the results list and the detail pane. The Annotate tab shows and copies operands such as `[rax]`.
 - `simdref build` works while the Arm intrinsics site returns 404. It reads the Arm JSON files on disk, else the cached `arm-intrinsics.zip`, and logs the source. It stops when it extracts zero Arm intrinsics.
 
 ## [0.0.21], 2026-11-13
