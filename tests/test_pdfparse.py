@@ -207,8 +207,8 @@ def test_whitelist_passes_through_without_known_headings():
     assert "AnyHeading" in sections
 
 
-def test_whitelist_drops_heading_size_garbage():
-    """Lines at heading font size that aren't known headings are silently dropped."""
+def test_whitelist_keeps_text_at_heading_size():
+    """Pseudocode lines with a symbol have the font size of a heading."""
     known = frozenset({"description", "operation"})
     chars = []
     y = 100
@@ -218,7 +218,6 @@ def test_whitelist_drops_heading_size_garbage():
     for ch in "Body line 1.":
         chars.append(_make_char(ch, "Verdana", 9.0, top=y))
     y += 20
-    # Pseudocode symbol at heading size — should be dropped (not in body)
     for ch in "IF (COUNT & COUNTMASK) = 1":
         chars.append(_make_char(ch, "NeoSansMedium", 10.0, top=y))
     y += 20
@@ -231,13 +230,11 @@ def test_whitelist_drops_heading_size_garbage():
         body_max_size=9.5,
         known_headings=known,
     )
-    assert "Description" in sections
-    body_texts = [text for _, text in sections["Description"]]
-    assert "Body line 1." in body_texts
-    assert "Body line 2." in body_texts
-    # The garbage line at heading size should NOT appear in any section body
-    all_body = " ".join(text for sec in sections.values() for _, text in sec)
-    assert "IF (COUNT" not in all_body
+    assert [text for _, text in sections["Description"]] == [
+        "Body line 1.",
+        "IF (COUNT & COUNTMASK) = 1",
+        "Body line 2.",
+    ]
 
 
 def test_merge_pdf_enrichment_adds_sections_and_pdf_reference():
@@ -251,7 +248,7 @@ def test_merge_pdf_enrichment_adds_sections_and_pdf_reference():
     ]
     result = PdfEnrichmentResult(
         descriptions={
-            "ADDPD": PdfDescriptionPayload(
+            "VADDPD": PdfDescriptionPayload(
                 sections={
                     "Description": "Add packed double-precision floating-point values.",
                     "Operation": "DEST := SRC1 + SRC2",
@@ -270,27 +267,6 @@ def test_merge_pdf_enrichment_adds_sections_and_pdf_reference():
     assert item.metadata["intel-sdm-page-start"] == "123"
     assert item.metadata["intel-sdm-page-end"] == "125"
     assert item.metadata["intel-sdm-url"] == f"{INTEL_SDM_URL}#page=123"
-
-
-def test_merge_pdf_enrichment_derives_cc_suffixes_from_rows():
-    instructions = [
-        InstructionRecord(mnemonic=name, form=name, summary="")
-        for name in ("JZ", "SETZ", "CMOVZ", "JMP")
-    ]
-    family = PdfDescriptionPayload(
-        sections={"Description": "Condition-code family."},
-        source_url=INTEL_SDM_URL,
-        page_start=1,
-        page_end=1,
-    )
-    result = PdfEnrichmentResult(descriptions={"JCC": family, "SETCC": family, "CMOVCC": family})
-
-    merge_pdf_enrichment(instructions, "intel-sdm", result)
-
-    by_name = {item.mnemonic: item for item in instructions}
-    # Z is spelled by all three families; MP is not a cc spelling.
-    assert by_name["JZ"].description["Description"] == "Condition-code family."
-    assert by_name["JMP"].description == {}
 
 
 def test_load_or_parse_pdf_source_uses_cache(tmp_path, monkeypatch):
@@ -653,7 +629,8 @@ def test_instruction_page_ranges_uses_outline_instruction_chapters():
     )
 
     assert _instruction_page_ranges(pdf) == [
-        (686, 3142),
+        (686, 1283),
+        (1283, 3142),
         (4326, 4358),
         (4394, 4400),
         (4526, 4654),

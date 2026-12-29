@@ -110,143 +110,33 @@ def find_pdf_source_path(source_id: str) -> Path | None:
     return spec.find_source()
 
 
+def _entry_names(record: InstructionRecord) -> list[str]:
+    """Names of the manual entry of a record, the most specific one first."""
+    name = record.mnemonic.upper()
+    while name.startswith("{"):
+        name = name.partition("}")[2].lstrip()
+    for prefix in ("REX64 ", "LOCK ", "REPE ", "REPNE ", "REP "):
+        name = name.removeprefix(prefix)
+    name = name.removesuffix(" FAR")
+    operands = record.form.partition("(")[2].rstrip(")").split(", ")
+    names = [f"{name} {operand}" for operand in operands] + [name]
+    # uops.info marks the operand size: PUSHFW, SYSRETQ.
+    return names + [name[:-1]] if name.endswith(("W", "Q")) else names
+
+
 def merge_pdf_enrichment(
     instructions: list[InstructionRecord],
     source_id: str,
     result: PdfEnrichmentResult,
 ) -> None:
-    # Build a list of candidate base mnemonics from a decorated mnemonic.
-    _TYPE_SUFFIX_MAP = [
-        ("PH", "PD"),
-        ("PH", "PS"),
-        ("BF16", "PS"),
-        ("BF8", "PS"),
-        ("BF8S", "PS"),
-        ("HF8", "PS"),
-        ("HF8S", "PS"),
-        ("IBS", "DQ"),
-        ("IUBS", "UDQ"),
-    ]
-    _GROUP_SUFFIXES = [
-        "F32X8",
-        "F32X4",
-        "F32X2",
-        "F64X4",
-        "F64X2",
-        "F128",
-        "I32X8",
-        "I32X4",
-        "I32X2",
-        "I64X4",
-        "I64X2",
-        "I128",
-        "MB2Q",
-        "MW2D",
-        "BD",
-        "BW",
-        "BQ",
-        "DQ",
-        "WD",
-        "WQ",
-        "SD",
-        "SS",
-        "PD",
-        "PS",
-        "B",
-        "W",
-        "D",
-        "Q",
-        "64",
-        "32",
-        "16",
-        "8",
-    ]
-    _MIN_GROUP_KEY_LEN = 5
-
-    def _strip_prefix(mnemonic: str) -> str:
-        value = mnemonic
-        while value.startswith("{"):
-            end = value.find("}")
-            if end == -1:
-                break
-            value = value[end + 1 :].lstrip()
-        for prefix in ("LOCK ", "REPE ", "REPNE ", "REP ", "REX64 "):
-            if value.startswith(prefix):
-                return value[len(prefix) :]
-        return value
-
-    def _base_candidates(mnemonic: str) -> list[str]:
-        candidates: list[str] = []
-        bare = _strip_prefix(mnemonic)
-        if bare != mnemonic:
-            candidates.append(bare)
-        if bare.startswith("V") and len(bare) > 1:
-            candidates.append(bare[1:])
-        for candidate in list(candidates):
-            if candidate.startswith("V") and len(candidate) > 1 and candidate[1:] not in candidates:
-                candidates.append(candidate[1:])
-        all_forms = [mnemonic, bare] + candidates
-        for form in list(all_forms):
-            if form.endswith("S") and len(form) > 3:
-                candidates.append(form[:-1])
-            for old_suffix, new_suffix in _TYPE_SUFFIX_MAP:
-                if form.endswith(old_suffix):
-                    candidates.append(form[: -len(old_suffix)] + new_suffix)
-        for form in list(all_forms):
-            for suffix in _GROUP_SUFFIXES:
-                if form.endswith(suffix):
-                    stem = form[: -len(suffix)]
-                    if len(stem) >= _MIN_GROUP_KEY_LEN and stem not in candidates:
-                        candidates.append(stem)
-        return candidates
-
-    # SDM family keys (CMOVCC, JCC, SETCC, PREFETCHH) describe the whole
-    # condition-code family; a concrete record falls back to its family.
-    # A cc spelling is what the Jcc, SETcc and CMOVcc rows spell: 1-3 letters
-    # of the x86 condition-code alphabet. That keeps lookalikes (JMP,
-    # SETSSBSY) out and cannot drift from the catalog.
-    _CC_LETTERS = frozenset("ABCELGNOPSZ")
-    _FAMILY_STEMS = (("CMOVCC", "CMOV"), ("SETCC", "SET"), ("JCC", "J"))
-    _NAMES = {record.mnemonic.upper() for record in instructions}
-    _CC_SUFFIXES = set()
-    for _, stem in _FAMILY_STEMS:
-        for name in _NAMES:
-            if name.startswith(stem):
-                suffix = name[len(stem) :]
-                if 0 < len(suffix) <= 3 and not set(suffix) - _CC_LETTERS:
-                    _CC_SUFFIXES.add(suffix)
-
-    def _family_candidates(mnemonic: str) -> list[str]:
-        for family, stem in _FAMILY_STEMS:
-            if mnemonic.startswith(stem) and mnemonic[len(stem) :] in _CC_SUFFIXES:
-                return [family]
-        if mnemonic in {
-            "PREFETCHT0",
-            "PREFETCHT1",
-            "PREFETCHT2",
-            "PREFETCHNTA",
-            "PREFETCHW",
-            "PREFETCHWT1",
-        }:
-            return ["PREFETCHH"]
-        return []
-
     for record in instructions:
         # The Intel SDM holds x86 mnemonics only; arm reuses names like ADC.
         if source_id == "intel-sdm" and record.architecture != "x86":
             continue
-        mnemonic = record.mnemonic.upper()
-        payload = result.descriptions.get(mnemonic)
-        if payload is None:
-            for candidate in _base_candidates(mnemonic):
-                payload = result.descriptions.get(candidate)
-                if payload is not None:
-                    break
-        if payload is None:
-            for candidate in _family_candidates(mnemonic):
-                payload = result.descriptions.get(candidate)
-                if payload is not None:
-                    break
+        # The manual has no XOP, and its VPSHLD is another instruction.
+        if source_id == "intel-sdm" and "XOP" in record.isa:
+            continue
+        payload = next(filter(None, map(result.descriptions.get, _entry_names(record))), None)
         if payload is None:
             continue
         record.description = dict(payload.sections)

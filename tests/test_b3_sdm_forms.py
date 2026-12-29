@@ -125,7 +125,7 @@ class PymupdfCellRowsTests(unittest.TestCase):
 
     def test_cell_rows_form_sections(self):
         from simdref.pdfparse.intel import (
-            _cell_joined_lines,
+            _joined_rows,
             _prepare_page_from_pymupdf_dict,
         )
 
@@ -172,7 +172,8 @@ class PymupdfCellRowsTests(unittest.TestCase):
             ]
         }
         prepared = _prepare_page_from_pymupdf_dict(text_dict)
-        sections = intel.form_table_sections(_cell_joined_lines(prepared.body_lines))
+        rows = [text for *_, text in _joined_rows(prepared.body_lines)]
+        sections = intel.form_table_sections(rows)
         self.assertIn(
             "NP 0F 58 /r (A): 64-bit V, compat/legacy V; CPUID SSE",
             sections["Opcode & Modes"],

@@ -13,7 +13,6 @@ from __future__ import annotations
 import logging
 import os
 import sys
-from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
@@ -28,7 +27,7 @@ except ImportError:  # pragma: no cover - exercised in minimal test envs
         return value
 
 
-from simdref.pdfparse.base import chars_to_lines, extract_sections_from_lines
+from simdref.pdfparse.base import LineTuple, chars_to_lines, extract_sections_from_lines
 from simdref.pdfparse.registry import register_pdf_source
 from simdref.pdfparse.types import PdfDescriptionPayload, PdfEnrichmentResult, PdfSourceSpec
 from simdref.storage import DATA_DIR
@@ -59,6 +58,9 @@ _TITLE_MIN_SIZE = 11.5
 _HEADING_MIN_SIZE = 9.8
 _BODY_MAX_SIZE = 9.5
 _BODY_MIN_SIZE = 8.0  # Filter superscripts (®, footnote markers)
+# Points from the margin to text, lists, nested lists and exception reasons.
+# Table cells start at other positions.
+_PROSE_INDENTS = frozenset({0, 1, 2, 14, 17, 18, 34, 35, 51, 92, 93})
 
 # Canonical section names and aliases.
 KNOWN_SECTIONS: set[str] = {
@@ -91,16 +93,25 @@ _SECTION_ALIASES: dict[str, str] = {
     "intel c/c++compiler intrinsic equivalents": "Intrinsic Equivalents",
     "c/c++ compiler intrinsic equivalent": "Intrinsic Equivalents",
     "c/c++ compiler intrinsic equivalents": "Intrinsic Equivalents",
+    "intel c/c++ compiler intrinsic equivalent for returning index": "Intrinsic Equivalents",
+    "intel c/c++ compiler intrinsic equivalent for returning mask": "Intrinsic Equivalents",
+    "intel c/c++ compiler intrinsics for reading eflag results": "Intrinsic Equivalents",
     "intrinsic equivalent": "Intrinsic Equivalents",
     "intrinsic equivalents": "Intrinsic Equivalents",
     "instruction operand encoding": "Operand Encoding",
     "fpu flags affected": "FPU Flags Affected",
+    "integer flags affected": "Flags Affected",
+    "exceptions (all operating modes)": "Exceptions",
+    "exceptions (all modes of operation)": "Exceptions",
     "floating-point exceptions": "Floating-Point Exceptions",
 }
 
 
 # Footer pattern: "MNEMONIC—... Vol. 2X N-NN" (space between volume and page optional)
 def _is_footer_line(text: str) -> bool:
+    # Page header of a chapter: "VMX INSTRUCTION REFERENCE".
+    if text.isupper() and "INSTRUCTION" in text and " REFERENCE" in text:
+        return True
     head, sep, tail = text.rpartition("Vol.")
     while sep:
         if head and _is_footer_tail(tail):
@@ -493,23 +504,20 @@ def form_table_sections(lines: list[str]) -> dict[str, str]:
     return sections
 
 
-def _cell_joined_lines(lines: list[tuple[float, float, float, str]]) -> list[str]:
+def _joined_rows(lines: list[LineTuple]) -> list[LineTuple]:
     """Join same-row table cells with a wide gap (PyMuPDF gives one line
     per cell). Prose lines stay single-cell and pass through unchanged."""
-    groups: list[list[tuple[float, str]]] = []
-    group_tops: list[float] = []
-    for top, _size, x0, text in lines:
-        if groups and abs(top - group_tops[-1]) <= 2.0:
-            groups[-1].append((x0, text))
+    groups: list[list[LineTuple]] = []
+    for line in lines:
+        if groups and abs(line[0] - groups[-1][0][0]) <= 2.0:
+            groups[-1].append(line)
         else:
-            groups.append([(x0, text)])
-            group_tops.append(top)
-    out: list[str] = []
+            groups.append([line])
+    out: list[LineTuple] = []
     for group in groups:
-        group.sort()
-        joined = "  ".join(text for _x0, text in group if text).strip()
-        if joined:
-            out.append(joined)
+        group.sort(key=lambda line: line[2])
+        top, size, x0, _text = group[0]
+        out.append((top, size, x0, "  ".join(line[3] for line in group)))
     return out
 
 
@@ -656,7 +664,7 @@ def _instruction_page_ranges(pdf) -> list[tuple[int, int]]:
 
         merged: list[tuple[int, int]] = []
         for start_idx, end_idx in sorted(ranges):
-            if not merged or start_idx > merged[-1][1]:
+            if not merged or start_idx >= merged[-1][1]:
                 merged.append((start_idx, end_idx))
             else:
                 merged[-1] = (merged[-1][0], max(merged[-1][1], end_idx))
@@ -815,19 +823,17 @@ def normalize_section_name(raw: str) -> str:
 
 
 def _is_title_head_char(char: str) -> bool:
-    return char.isascii() and char.isalnum() or char in "/,_" or char.isspace()
+    return char.isascii() and char.isalnum() or char in "/,_[]" or char.isspace()
 
 
 def _is_mnemonic_shape(mnemonic: str) -> bool:
-    idx = 0
-    while idx < len(mnemonic) and (
-        "A" <= mnemonic[idx] <= "Z"
-        or "0" <= mnemonic[idx] <= "9"
-        or mnemonic[idx] in "/,_"
-        or mnemonic[idx].isspace()
-    ):
-        idx += 1
-    return idx >= 1 and all("a" <= char <= "z" for char in mnemonic[idx:])
+    """Reject prose: the lowercase runs of a name (CMPccXADD, PREFETCHh, VEXTRACTF32x4) are short."""
+    run = 0
+    for char in mnemonic:
+        run = run + 1 if char.islower() else 0
+        if run > 2:
+            return False
+    return True
 
 
 def parse_instruction_title(text: str) -> tuple[str, str] | None:
@@ -836,7 +842,7 @@ def parse_instruction_title(text: str) -> tuple[str, str] | None:
     Returns None if the text is not an instruction title.
     """
     text = text.strip()
-    if not ("A" <= text[:1] <= "Z" or "a" <= text[:1] <= "z"):
+    if not "A" <= text[:1] <= "Z":
         return None
     head = 1
     while head < len(text) and head <= 80 and _is_title_head_char(text[head]):
@@ -854,8 +860,6 @@ def parse_instruction_title(text: str) -> tuple[str, str] | None:
     # PyMuPDF splits tight letter groups into spans with artificial spaces
     # ("CMOV cc"). Mnemonics contain no spaces, so drop them.
     mnemonic = "".join(mnemonic.split())
-    # A lowercase letter is valid only in a trailing run (CMOVcc, PREFETCHh).
-    # The check rejects mixed-case prose at title size (chapter blurbs).
     if not _is_mnemonic_shape(mnemonic):
         return None
     return mnemonic, summary
@@ -878,6 +882,42 @@ def _mnemonic_variants(mnemonic: str) -> list[str]:
                 part = parts[0].rstrip("0123456789") + part
             variants.append(part.upper())
     return variants
+
+
+# Entries that share a name with another entry, and the operands that select them.
+_OPERAND_ENTRIES = {
+    "MOV\u2014Move to/from Control": ("CR",),
+    "MOV\u2014Move to/from Debug": ("DR",),
+    "MOVSD\u2014": ("XMM",),
+    "CMPSD\u2014": ("XMM",),
+    "MOVD/MOVQ\u2014": ("R64",),
+    "VPBROADCASTB/W/D/Q\u2014": ("R32", "R64"),
+    "VGATHERDPS/VGATHERDPD\u2014": ("K",),
+    "VGATHERQPS/VGATHERQPD\u2014": ("K",),
+    "VPGATHERDD/VPGATHERDQ\u2014": ("K",),
+    "VPGATHERQD/VPGATHERQQ\u2014": ("K",),
+}
+
+
+def _table_names(lines: list[tuple[float, float, float, str]]) -> list[str]:
+    """Instruction names of the opcode table. Each one starts a cell."""
+    names: list[str] = []
+    for _top, _size, x0, text in lines:
+        # The table has a column with this name too, further to the right.
+        if text == "Description" and x0 < 100:
+            break
+        end = 0
+        while (
+            "A" <= text[end : end + 1] <= "Z"
+            or text[end : end + 1].isdecimal()
+            or (text[end : end + 1] == "x" and text[end - 1 : end + 2 : 2].isdecimal())
+        ):
+            end += 1
+        name = text[:end].upper()
+        # AND and OR also join the CPUID flags; their own entries have titles.
+        if end > 1 and name[0].isalpha() and name not in ("AND", "OR"):
+            names.append(name)
+    return names
 
 
 def parse_intel_sdm(
@@ -981,11 +1021,13 @@ def parse_intel_sdm(
         if interactive_progress
         else None
     )
-    result: dict[str, PdfDescriptionPayload] = {}
-    for idx, (page_start, mnemonic, _summary) in enumerate(title_pages):
-        page_end = (
-            title_pages[idx + 1][0] if idx + 1 < len(title_pages) else min(page_start + 10, total)
-        )
+    by_title: dict[str, PdfDescriptionPayload] = {}
+    by_table: dict[str, PdfDescriptionPayload] = {}
+    by_operand: dict[str, PdfDescriptionPayload] = {}
+    for idx, (page_start, mnemonic, summary) in enumerate(title_pages):
+        page_end = next(end for start, end in page_ranges if start <= page_start < end)
+        if idx + 1 < len(title_pages):
+            page_end = min(page_end, title_pages[idx + 1][0])
 
         all_lines: list[tuple[float, float, float, str]] = []
         for page_idx in range(page_start, page_end):
@@ -994,7 +1036,8 @@ def parse_intel_sdm(
                 all_lines.extend(prepared.body_lines)
 
         raw_sections = extract_sections_from_lines(
-            all_lines,
+            # Tables have a column with this name too, further to the right.
+            [row for row in _joined_rows(all_lines) if row[3] != "Description" or row[2] < 100],
             heading_min_size=_HEADING_MIN_SIZE,
             body_max_size=_BODY_MAX_SIZE,
             known_headings=_ALL_HEADING_NAMES,
@@ -1023,13 +1066,12 @@ def parse_intel_sdm(
                     out_lines.append("    " * level + text)
                 cleaned = "\n".join(out_lines).strip()
             else:
-                # Filter footnote lines between tables that have a
-                # significantly different left-edge position (x0).
-                if len(filtered) > 3:
-                    x0_counts: Counter[int] = Counter(round(x0) for x0, _ in filtered)
-                    dominant_x0 = x0_counts.most_common(1)[0][0]
-                    filtered = [(x0, t) for x0, t in filtered if abs(round(x0) - dominant_x0) <= 3]
-                prose_lines = [text for _, text in filtered]
+                min_x0 = min(x0 for x0, _ in filtered)
+                prose_lines = [
+                    text.replace("  ", " ")
+                    for x0, text in filtered
+                    if round(x0 - min_x0) in _PROSE_INDENTS and text.count("  ") < 2
+                ]
                 # Join PDF-wrapped lines into paragraphs.  A new paragraph
                 # starts when the previous line ends with sentence-terminal
                 # punctuation.  Bullet/numbered list items also start new
@@ -1049,7 +1091,9 @@ def parse_intel_sdm(
                     else:
                         paragraphs[-1] += " " + line
                 cleaned = "\n".join(paragraphs).strip()
-            if cleaned:
+            if cleaned and canonical in sections:
+                sections[canonical] += "\n" + cleaned
+            elif cleaned:
                 sections[canonical] = cleaned
 
         # The opcode table and the Operand Encoding table sit above the
@@ -1057,7 +1101,7 @@ def parse_intel_sdm(
         # from the title page lines.
         title_page = prepared_pages.get(page_start)
         if title_page is not None:
-            page_texts = _cell_joined_lines(title_page.body_lines)
+            page_texts = [text for *_, text in _joined_rows(title_page.body_lines)]
             for key, value in form_table_sections(page_texts).items():
                 sections.setdefault(key, value)
 
@@ -1067,13 +1111,21 @@ def parse_intel_sdm(
             page_start=page_start + 1,
             page_end=page_end,
         )
-        for part in _mnemonic_variants(mnemonic):
-            result[part] = payload
+        title = f"{mnemonic}\u2014{summary}"
+        operands = next((v for k, v in _OPERAND_ENTRIES.items() if title.startswith(k)), ())
+        table_names = _table_names(all_lines)
+        for name in _mnemonic_variants(mnemonic):
+            (by_operand if operands else by_title).setdefault(name, payload)
+        for name in table_names:
+            (by_operand if operands else by_table).setdefault(name, payload)
+            for operand in operands:
+                by_operand[f"{name} {operand}"] = payload
         if interactive_progress and extract_task is not None:
             progress.advance(extract_task)
         elif status is not None and ((idx + 1) % 50 == 0 or idx + 1 == len(title_pages)):
             status(f"Extracting SDM descriptions: {idx + 1}/{len(title_pages)} instructions")
 
+    result = by_operand | by_table | by_title
     if interactive_progress:
         progress.stop()
     if fitz_doc is not None:

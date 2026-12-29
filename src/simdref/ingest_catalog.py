@@ -1797,8 +1797,8 @@ def build_catalog(
                 result = load_or_parse_pdf_source("intel-sdm", sdm_path, status=status)
                 merge_pdf_enrichment(instructions, "intel-sdm", result)
                 emit("Merged Intel SDM descriptions into instruction records")
-            except Exception:
-                pass
+            except Exception as exc:
+                emit(f"Skipped the Intel SDM: {exc}")
 
     emit("Assembling final catalog")
     return Catalog(

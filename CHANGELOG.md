@@ -54,6 +54,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A search with 1000 repeated words takes 0.4 s, not 13 s.
 - The messages of the first catalog download go to stderr, not into the JSON output.
 - `install.sh` installs `isa` in addition to `simdref`.
+- An x86 row shows the text of its own entry in the Intel manual. Before, `MOV` showed the entry of the debug registers, `CMP` the entry of `CMPccXADD`, and `MOVSD (XMM, XMM)` the entry of the string move. Rows without an entry, such as `VADDBF16` and the XOP `VPSHLD`, showed the text of a similar name and show none now.
+- The Intel manual texts keep the pseudocode lines with a symbol such as `≠`, the lists, and the exception code before each reason. Before, 713 pseudocode lines were lost, and `CMPPD`, `FABS` and 17 other entries showed table cells as their description. The tables inside a description are still left out.
 - `annotate` shows the summary of 612 more x86 forms, such as `VPMADD52LUQ`. Before, a number in the summary that is not the operand width hid it.
 - `VLDDQU` has a summary, and the summary of `VPCMOV` does not say "Masked".
 

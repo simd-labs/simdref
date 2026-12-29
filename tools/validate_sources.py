@@ -42,7 +42,7 @@ from simdref.ingest_sources import (
     fetch_riscv_unified_db_data,
     fetch_uops_xml,
 )
-from simdref.ingest_pdf import find_pdf_source_path, load_or_parse_pdf_source
+from simdref.ingest_pdf import _entry_names, find_pdf_source_path, load_or_parse_pdf_source
 from simdref.pdfparse.intel import INTEL_SDM_CACHE_PATH
 
 
@@ -167,6 +167,35 @@ _X86_SDM_EXPECTATIONS: dict[str, dict[str, object]] = {
             "Intrinsic Equivalents": "_mm_cvtneps_pbh",
         },
     },
+    # The debug-register entry has this name too.
+    "MOV": {
+        "family": "base",
+        "sections": ("Description",),
+        "contains": {"Description": "Copies the second operand (source operand) to the first"},
+    },
+    # The CMPccXADD entry follows this one.
+    "CMP": {
+        "family": "base",
+        "sections": ("Description",),
+        "contains": {"Description": "Compares the first source operand with the second"},
+    },
+    # The loop body has a larger font.
+    "BSF": {
+        "family": "base",
+        "sections": ("Operation",),
+        "contains": {"Operation": "temp := temp + 1;"},
+    },
+    # A table with short cells interrupts the text.
+    "FABS": {
+        "family": "x87",
+        "sections": ("Description",),
+        "contains": {"Description": "Clears the sign bit of ST(0)"},
+    },
+    "ADD": {
+        "family": "base",
+        "sections": ("Protected Mode Exceptions",),
+        "contains": {"Protected Mode Exceptions": "#GP(0) If the destination is located in"},
+    },
     "ADCX": {
         "family": "ADX",
         "sections": ("Description", "Operation", "Flags Affected"),
@@ -177,12 +206,14 @@ _X86_SDM_EXPECTATIONS: dict[str, dict[str, object]] = {
     },
 }
 
-_X86_SDM_MIN_COVERAGE = 0.02
+# Measured on 2026-12-29: 0.85 of all rows, SSE 0.99, AVX 0.59, AVX-512 0.91,
+# AMX 0.38. The rest is AMD, or newer than the manual.
+_X86_SDM_MIN_COVERAGE = 0.75
 _X86_SDM_FAMILY_THRESHOLDS: dict[str, float] = {
-    "SSE": 0.01,
-    "AVX": 0.01,
-    "AVX-512": 0.01,
-    "AMX": 0.01,
+    "SSE": 0.95,
+    "AVX": 0.5,
+    "AVX-512": 0.8,
+    "AMX": 0.3,
 }
 
 _RISCV_EXPECTED_SEMANTICS: dict[str, str] = {
@@ -869,18 +900,6 @@ def _load_sdm_descriptions() -> dict[str, dict[str, Any]] | None:
     return None
 
 
-def _sdm_payload_for_mnemonic(
-    descriptions: dict[str, dict[str, Any]],
-    mnemonic: str,
-) -> dict[str, Any] | None:
-    payload = descriptions.get(mnemonic)
-    if payload:
-        return payload
-    if mnemonic.startswith("V") and len(mnemonic) > 1:
-        return descriptions.get(mnemonic[1:])
-    return None
-
-
 def _x86_instruction_indexes(
     instructions: list[Any],
 ) -> tuple[
@@ -971,7 +990,7 @@ def validate_x86_sdm_semantics(*, require_sdm: bool) -> tuple[int, int]:
     failures = 0
     for mnemonic, expectation in _X86_SDM_EXPECTATIONS.items():
         checked += 1
-        payload = _sdm_payload_for_mnemonic(descriptions, mnemonic)
+        payload = descriptions.get(mnemonic)
         if not payload:
             print(f"FAIL intel sdm: missing description payload for {mnemonic}")
             failures += 1
@@ -1008,7 +1027,7 @@ def validate_x86_sdm_coverage(*, require_sdm: bool) -> tuple[int, int]:
     described = [
         record
         for record in instructions
-        if _sdm_payload_for_mnemonic(descriptions, record.mnemonic)
+        if any(name in descriptions for name in _entry_names(record))
     ]
     overall = len(described) / len(instructions)
     failures = 0
@@ -1046,7 +1065,7 @@ def validate_x86_sdm_coverage(*, require_sdm: bool) -> tuple[int, int]:
         if not records:
             continue
         family_coverage = sum(
-            1 for record in records if _sdm_payload_for_mnemonic(descriptions, record.mnemonic)
+            any(name in descriptions for name in _entry_names(record)) for record in records
         ) / len(records)
         if family_coverage < threshold:
             failures += 1

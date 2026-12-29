@@ -77,7 +77,7 @@ def extract_sections_from_lines(
                 sections[current_heading] = body_parts
             current_heading = text
             body_parts = []
-        elif size <= body_max_size and current_heading is not None:
+        elif current_heading is not None and (known_headings or size <= body_max_size):
             body_parts.append((line_x0, text))
 
     if current_heading is not None and body_parts:
