@@ -1880,6 +1880,8 @@ def _build_llm_payload(
     Kept free of I/O and exit logic so that ``simdref llm batch`` can call it
     in a loop without re-opening the catalog per query.
     """
+    from simdref.perf_sources.merge import slot_kind
+
     query_str = _clean_query(query_str)
     meta = _llm_catalog_meta(conn)
     if arch:
@@ -1940,12 +1942,29 @@ def _build_llm_payload(
             "results": finish(instructions),
             **meta,
         }
+
+    def keep(record) -> bool:
+        if not state.matches(record):
+            return False
+        if not (arch or source_kind):
+            return True
+        linked = [record]
+        if isinstance(record, IntrinsicRecord):
+            linked = linked_instruction_records(None, record, conn, cache=cache)
+        # The slots first: a payload is slow, and most candidates have no timing that passes.
+        return any(
+            (not arch or core == arch)
+            and (not source_kind or slot_kind(details) in (source_kind, "mixed"))
+            for item in linked
+            for core, details in item.arch_details.items()
+        ) and bool(finish([record]))
+
     results, intrinsic_map, instruction_map = _search_runtime(
         conn,
         query_str,
         limit=limit,
         families=state.enabled_families,
-        keep=(lambda record: bool(finish([record]))) if arch or source_kind else state.matches,
+        keep=keep,
     )
     return {
         "query": query_str,

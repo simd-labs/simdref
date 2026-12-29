@@ -314,6 +314,14 @@ class LlmFilterTests(unittest.TestCase):
         self.assertEqual(set(self.names(arch="SKL", limit=2)), timed)
         self.assertEqual(set(self.names(source_kind="measured", limit=2)), timed)
 
+    def test_no_payload_is_built_for_a_row_without_the_wanted_timing(self):
+        with unittest.mock.patch.object(cli, "_llm_payload", wraps=cli._llm_payload) as payload:
+            self.names(arch="SKL", limit=2)
+        built = {
+            call.args[1].name for call in payload.call_args_list if hasattr(call.args[1], "name")
+        }
+        self.assertEqual(built, {"add_timed"})
+
     def test_arm_presets_keep_their_instruction_set(self):
         self.assertEqual(self.names(preset="arm32"), ["add_a32"])
         self.assertEqual(self.names(preset="arm64"), ["add_a64"])
