@@ -2768,15 +2768,15 @@ class SimdrefApp(App):
             self._conn = open_db()
         try:
             lines = text.splitlines(keepends=True)
-            rendered = "".join(annotate_stream(lines, opts=opts, conn=self._conn))
+            stats: dict[str, int] = {}
+            rendered = "".join(annotate_stream(lines, opts=opts, conn=self._conn, stats=stats))
         except Exception as exc:  # pragma: no cover - defensive
             status.update(f"error: {exc}")
             return
         out.update(rendered)
-        # Count known/unknown from rendered output for a quick status line.
-        known = sum(1 for ln in rendered.splitlines() if " # " in ln and "# ??" not in ln)
-        unknown = rendered.count("# ??")
-        status.update(f"annotated {known} / {known + unknown}  ({unknown} unknown)")
+        total = stats.get("parsed", 0)
+        known = stats.get("recognized", 0) + stats.get("no_row", 0)
+        status.update(f"annotated {known} / {total}  ({total - known} unknown)")
 
     @on(Button.Pressed, "#ann-run")
     def _on_ann_run(self, event) -> None:
