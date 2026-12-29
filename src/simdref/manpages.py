@@ -18,10 +18,15 @@ from simdref.queries import (
     instruction_rows_for_intrinsic_indexed,
     linked_instruction_records,
 )
+from simdref.storage import merge_intrinsic_rows
 
 
 def _roff_escape(text: str) -> str:
-    return text.replace("\\", "\\\\").replace("-", "\\-")
+    text = text.replace("\\", "\\\\").replace("-", "\\-")
+    # roff reads a line that starts with . or ' as a request; \& prevents it.
+    return "\n".join(
+        rf"\&{line}" if line.startswith((".", "'")) else line for line in text.split("\n")
+    )
 
 
 def _section(title: str, body: str) -> str:
@@ -149,22 +154,26 @@ def write_manpages(
     section_dir = man_dir / "man7"
     section_dir.mkdir(parents=True, exist_ok=True)
     index = build_intrinsic_instruction_index(catalog)
-    total = len(catalog.intrinsics) + len(catalog.instructions)
+    intrinsics = merge_intrinsic_rows(catalog.intrinsics)
+    total = len(intrinsics) + len(catalog.instructions)
     done = 0
-    for intrinsic in catalog.intrinsics:
+    for intrinsic in intrinsics:
         linked = index.get(intrinsic.name, [])
         (section_dir / f"{intrinsic.name}.7").write_text(intrinsic_page(intrinsic, catalog, linked))
         done += 1
         if on_progress is not None:
             on_progress(done, total)
+    seen: set[str] = set()
     for instruction in catalog.instructions:
         page = instruction_page(instruction)
         stem = f"instruction-{record_slug(instruction.architecture)}-{record_slug(instruction.key)}"
         (section_dir / f"{_safe_page_name(stem)}.7").write_text(page)
-        if instruction.architecture == "x86":
-            (section_dir / f"{_safe_page_name(instruction.mnemonic)}.7").write_text(page)
         stem = f"{record_slug(instruction.architecture)}-{instruction.mnemonic}"
-        (section_dir / f"{_safe_page_name(stem)}.7").write_text(page)
+        if stem not in seen:  # the first form gets the short names, as in `isa man`
+            seen.add(stem)
+            (section_dir / f"{_safe_page_name(stem)}.7").write_text(page)
+            if instruction.architecture == "x86":
+                (section_dir / f"{_safe_page_name(instruction.mnemonic)}.7").write_text(page)
         done += 1
         if on_progress is not None:
             on_progress(done, total)

@@ -14,6 +14,8 @@ import sqlite3
 import stat
 import sys
 import zlib
+from collections.abc import Iterable
+from dataclasses import replace
 from itertools import islice
 from pathlib import Path
 from urllib.parse import quote
@@ -672,14 +674,31 @@ def generated_at_from_db(conn: sqlite3.Connection) -> str:
     return row["value"] if row else ""
 
 
+def merge_intrinsic_rows(records: Iterable[IntrinsicRecord]) -> list[IntrinsicRecord]:
+    """One record for each intrinsic name.
+
+    Intel lists some names once per ISA, each with its own instruction form
+    (``_mm256_dpbusd_epi32``: AVX512_VNNI and AVX_VNNI). The first row gives
+    the text; the ISA and instruction lists are joined in row order.
+    """
+    merged: dict[str, IntrinsicRecord] = {}
+    for record in records:
+        first = merged.setdefault(record.name, record)
+        if first is not record:
+            for field in ("isa", "instructions", "instruction_refs"):
+                old = getattr(first, field)
+                new = [value for value in getattr(record, field) if value not in old]
+                first = replace(first, **{field: old + new})
+            merged[record.name] = first
+    return list(merged.values())
+
+
 def load_intrinsic_from_db(conn: sqlite3.Connection, name: str) -> IntrinsicRecord | None:
-    row = conn.execute(
-        "SELECT payload FROM intrinsics_data WHERE name = ? ORDER BY id LIMIT 1",
-        (name,),
-    ).fetchone()
-    if not row:
-        return None
-    return IntrinsicRecord(**_unpack_payload(row["payload"]))
+    rows = conn.execute(
+        "SELECT payload FROM intrinsics_data WHERE name = ? ORDER BY id", (name,)
+    ).fetchall()
+    records = [IntrinsicRecord(**_unpack_payload(row["payload"])) for row in rows]
+    return next(iter(merge_intrinsic_rows(records)), None)
 
 
 def load_instruction_from_db(conn: sqlite3.Connection, key: str) -> InstructionRecord | None:

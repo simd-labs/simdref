@@ -10,12 +10,15 @@ import msgpack
 import pytest
 
 from conftest import build_fixture_catalog
+from simdref.models import Catalog, IntrinsicRecord
 from simdref.storage import (
     _pack_payload,
     _unpack_payload,
     build_sqlite,
     load_catalog,
     load_catalog_from_db,
+    load_intrinsic_from_db,
+    open_db,
     save_catalog,
 )
 
@@ -307,3 +310,31 @@ def test_db_load_drops_unknown_record_fields(tmp_path: Path):
         conn.close()
     assert record is not None
     assert not hasattr(record, "enc_id")
+
+
+def test_load_intrinsic_from_db_merges_the_rows_of_one_name(tmp_path: Path):
+    rows = [
+        IntrinsicRecord(
+            name="_mm_foo",
+            signature="__m128i _mm_foo()",
+            description=description,
+            header="x.h",
+            isa=[isa],
+            instructions=instructions,
+        )
+        for description, isa, instructions in (
+            ("first", "SSE4_1", ["FOO (XMM)", "BAR (XMM)"]),
+            ("second", "AVX512F", ["BAR (XMM)", "BAZ (XMM)"]),
+        )
+    ]
+    db = tmp_path / "catalog.db"
+    build_sqlite(Catalog(intrinsics=rows, instructions=[], sources=[], generated_at=""), db)
+    conn = open_db(db)
+    try:
+        record = load_intrinsic_from_db(conn, "_mm_foo")
+    finally:
+        conn.close()
+    assert record is not None
+    assert record.description == "first"
+    assert record.isa == ["SSE4_1", "AVX512F"]
+    assert record.instructions == ["FOO (XMM)", "BAR (XMM)", "BAZ (XMM)"]
