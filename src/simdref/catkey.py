@@ -433,28 +433,3 @@ RULE_PLACEHOLDER: dict[str, str] = {
 RULE_PLACEHOLDER_BY_FOLD = {
     name.casefold(): instance for name, instance in RULE_PLACEHOLDER.items()
 }
-
-
-def substitute_placeholders(text: str) -> str:
-    """Replace whole placeholder tokens in ``text`` with their instances.
-
-    Scans runs of [A-Za-z0-9_] and looks each up casefolded, so a ref key
-    gets the same instances the arm rows render.
-    """
-    parts: list[str] = []
-    run: list[str] = []
-
-    def flush() -> None:
-        if run:
-            token = "".join(run)
-            parts.append(RULE_PLACEHOLDER_BY_FOLD.get(token.casefold(), token))
-            run.clear()
-
-    for char in text:
-        if char.isascii() and (char.isalnum() or char == "_"):
-            run.append(char)
-        else:
-            flush()
-            parts.append(char)
-    flush()
-    return "".join(parts)

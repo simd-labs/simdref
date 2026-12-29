@@ -13,6 +13,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - CUDA intrinsics such as `clock` have the GPU target of their own row.
 - 435 SVE intrinsics have their C name, such as `svld1_gather_s32index_f32`. Before, the name had a stray `[`, and an exact query did not find it.
 - The descriptions of 76 Arm intrinsics have no HTML tags.
+- The `x60` core of RISC-V has the SpacemiT X60 timing of LLVM. Before, it had the timing of the SiFive X280. The Nanhu timing has the name `xiangshan-nanhu`. The `c908` and `c910` cores are gone, because LLVM has no model for them.
+- Arm system instructions show no latency on `apple-m1` and `apple-m2` where LLVM has none. Before, they showed 4294967295 cycles.
+- An Arm intrinsic links only to the forms that match its operands: `vld1q_f32` shows one `LD1` form, not 24. 468 intrinsics of SME, SVE 2 and FP8 show no timing now, because no core of the catalog has a timing for their form. Before, they showed the timing of another form.
+- `vmull_high_s8` and 208 other Arm intrinsics, and 1636 RVV intrinsics such as `__riscv_vneg_v_i32m1`, link to their instruction.
+- `vmla_f32` and 19 other Arm intrinsics do not show pseudocode as an instruction.
+- The summaries and descriptions of RISC-V vector instructions agree with the ISA manual.
+- PTX and RISC-V descriptions show `<` and `>`, not HTML entities. The SM3 instructions have a summary.
 - `isa rdseed` and 13 other searches with a word as latency do not stop with an error.
 - `annotate --arch` with an unknown core does not say that x86 timings are missing.
 - The output of `annotate` for AArch64 assembles: each row stands in a `//` comment. Before, the assembler rejected the `#` rows after the operands.
