@@ -68,6 +68,7 @@ Run `python tools/audit_coverage.py report` for live coverage. Snapshot at `docs
 - Refresh: continuous.
 - Gaps: none against the vendored snapshot.
 - Corrections: `tools/vendor_riscv_sources.py` replaces the vector text that contradicts the RISC-V ISA manual.
+- Pseudoinstructions: an intrinsic such as `__riscv_vneg_v_i32m1` links to the one instruction that the assembler emits.
 
 ## PTX
 

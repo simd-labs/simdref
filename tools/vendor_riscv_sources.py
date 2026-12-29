@@ -48,6 +48,27 @@ LOAD_STORE_RE = re.compile(
     r"|prefetch\.[irw]"
     r")(?:\.(?:aq|rl|aqrl))?$"
 )
+# Assembler pseudoinstructions ("V" chapter) that expand to one instruction.
+# vmsge{u}.vx expands to vmslt{u}.vx and an inversion, so it has no entry.
+PSEUDO_INSTRUCTIONS = {
+    "vfabs.v": "vfsgnjx.vv",
+    "vfneg.v": "vfsgnjn.vv",
+    "vmclr.m": "vmxor.mm",
+    "vmfge.vv": "vmfle.vv",
+    "vmfgt.vv": "vmflt.vv",
+    "vmmv.m": "vmand.mm",
+    "vmnot.m": "vmnand.mm",
+    "vmset.m": "vmxnor.mm",
+    "vmsge.vv": "vmsle.vv",
+    "vmsgeu.vv": "vmsleu.vv",
+    "vmsgt.vv": "vmslt.vv",
+    "vmsgtu.vv": "vmsltu.vv",
+    "vncvt.x.x.w": "vnsrl.wx",
+    "vneg.v": "vrsub.vx",
+    "vnot.v": "vxor.vi",
+    "vwcvt.x.x.v": "vwadd.vx",
+    "vwcvtu.x.x.v": "vwaddu.vx",
+}
 
 
 def git_rev(repo: Path) -> str:
@@ -523,7 +544,9 @@ def collect_intrinsic_entries(rvv_root: Path) -> dict[str, dict[str, object]]:
 def build_instruction_lookup(
     base_instructions: dict[str, dict[str, object]],
 ) -> list[tuple[str, str]]:
-    lookup = {(mnemonic.replace(".", "_"), mnemonic) for mnemonic in base_instructions}
+    names = {mnemonic: mnemonic for mnemonic in base_instructions}
+    names |= {p: real for p, real in PSEUDO_INSTRUCTIONS.items() if real in base_instructions}
+    lookup = {(name.replace(".", "_"), mnemonic) for name, mnemonic in names.items()}
     return sorted(lookup, key=lambda item: (-len(item[0]), item[0]))
 
 

@@ -204,3 +204,24 @@ def test_row_with_no_synopsis_gets_no_invented_text(tmp_path):
     row = _row(tmp_path, "vssrl.vv", "No synopsis available", "No description available.")
     assert row["summary"] == "No synopsis available."
     assert row["description"] == "No description available."
+
+
+@pytest.mark.parametrize(
+    ("intrinsic", "expected"),
+    [
+        ("__riscv_vneg_v_i32m1", "vrsub.vx"),
+        ("__riscv_vnot_v_u8mf8_tumu", "vxor.vi"),
+        ("__riscv_vncvt_x_x_w_i16m1_m", "vnsrl.wx"),
+        ("__riscv_vwcvtu_x_x_v_u16m2", "vwaddu.vx"),
+        ("__riscv_vfabs_v_f32m1_mu", "vfsgnjx.vv"),
+        ("__riscv_vmsgeu_vv_u32m1_b32", "vmsleu.vv"),
+        ("__riscv_vmfgt_vv_f32m1_b32", "vmflt.vv"),
+        ("__riscv_vmset_m_b8", "vmxnor.mm"),
+        # Two instructions, the first with the opposite predicate.
+        ("__riscv_vmsge_vx_i32m1_b32", ""),
+    ],
+)
+def test_pseudoinstruction_intrinsic_links_the_base_instruction(intrinsic, expected):
+    base = dict.fromkeys([*vendor.PSEUDO_INSTRUCTIONS.values(), "vmslt.vx"], {})
+    lookup = vendor.build_instruction_lookup(base)
+    assert vendor.infer_instruction_mnemonic(intrinsic, lookup) == expected
