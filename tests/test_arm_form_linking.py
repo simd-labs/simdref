@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import pytest
 
-from simdref.ingest_catalog import link_records
+from simdref.ingest_catalog import link_records, parse_arm_intrinsics_json_bundle
 from simdref.models import InstructionRecord, IntrinsicRecord
 
 O = "<OPT_SPACE>"
@@ -104,3 +104,16 @@ def test_a_reference_links_to_the_register_of_its_c_type(name, form, signature, 
 
 def test_a_reference_that_matches_no_form_keeps_all_forms():
     assert len(_linked("LD1", "Dd,Dn,Dm")) == sum(text.startswith("LD1 ") for text in ROWS)
+
+
+def test_pseudocode_of_the_source_is_no_instruction():
+    source = """[{"SIMD_ISA": ["Neon"], "name": "vmlaq_f64",
+      "return_type": {"value": "float64x2_t"},
+      "arguments": ["float64x2_t a", "float64x2_t b", "float64x2_t c"],
+      "instructions": [{"preamble": "This intrinsic compiles to:", "list": [
+        {"base_instruction": "RESULT[I]", "operands": "= a[i] + (b[i] * c[i]) for i = 0 to 1"}]}]}]"""
+
+    (record,) = parse_arm_intrinsics_json_bundle({"intrinsics_json": source})
+
+    assert record.instructions == []
+    assert record.instruction_refs == []

@@ -644,7 +644,8 @@ def _arm_live_instruction_refs(groups: list[dict[str, Any]]) -> list[dict[str, s
         for entry in group.get("list") or []:
             name = str(entry.get("base_instruction") or "").strip()
             operands = str(entry.get("operands") or "").strip()
-            if name:
+            # vmla_f32 and its kind list "RESULT[I]" with "= a[i] + (b[i] * c[i])".
+            if name and not operands.startswith("="):
                 refs.append({"name": name, "form": operands, "architecture": "arm"})
     return refs
 
