@@ -429,7 +429,7 @@ def _prose(fragment: str) -> str:
     strip keeps the text runs as the page renders them.
     """
     flat = fragment.replace("\n", " ")
-    text = strip_html(flat, _PROSE_BLOCKS, generic="")
+    text = html.unescape(strip_html(flat, _PROSE_BLOCKS, generic=""))
     lines = (" ".join(line.split()) for line in text.split("\n"))
     return "\n".join(line for line in lines if line)
 

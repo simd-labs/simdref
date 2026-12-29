@@ -557,3 +557,20 @@ def test_pick_spelling_resolves_concrete_spellings(match_records):
         assert pick.metadata["url"] == url
     # A part no template line's vocabulary accepts names no row.
     assert pick_spelling(match_records, "add.z32", "%r1, %r2, %r3") is None
+
+
+def test_prose_reads_html_entities():
+    rows = derive_rows(
+        '<section id="widget-instructions-gret"><h2>Widget Instructions: gret</h2>'
+        '<p class="rubric"><code class="docutils literal notranslate">'
+        '<span class="pre">gret</span></code></p>'
+        '<p class="rubric">Syntax</p>'
+        '<div class="highlight-text notranslate"><div class="highlight"><pre>'
+        "<span></span>gret.b32 d, [a];\n</pre></div></div>"
+        '<p class="rubric">Description</p>'
+        "<p>The base must be &lt;= 31, the .shared::&lt;scope&gt; is optional.</p>"
+        "</section>"
+    )
+    assert rows[0]["description"]["Description"] == (
+        "The base must be <= 31, the .shared::<scope> is optional."
+    )

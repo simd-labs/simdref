@@ -83,6 +83,12 @@ class RiscvSentinelTests(unittest.TestCase):
         record = parse_riscv_instruction_payload(json.dumps(payload))[0]
         self.assertEqual(record.summary, "")
 
+    def test_description_reads_html_entities(self):
+        item = json.loads(AES32ESI_ITEM)
+        item["description"]["Description"] = "C.LI is only valid when xd &ne; x0."
+        record = _riscv(json.dumps(item), with_docs=False)
+        self.assertEqual(record.description["Description"], "C.LI is only valid when xd ≠ x0.")
+
     def test_real_summary_keeps_its_period(self):
         item = json.loads(AES32ESI_ITEM)
         item["summary"] = "AES encrypt"

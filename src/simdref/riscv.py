@@ -255,6 +255,8 @@ def _normalize_sections(item: dict[str, Any]) -> dict[str, str]:
         )
         if operation:
             sections["Operation"] = operation
+    if "Description" in sections:
+        sections["Description"] = html.unescape(sections["Description"])
     return sections
 
 
