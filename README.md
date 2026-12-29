@@ -57,7 +57,7 @@ isa _mm_add_ps       # exact intrinsic  -> detailed view
 isa VPADDD           # exact instruction -> detailed view
 isa _mm_add          # fuzzy -> ranked search results
 isa mm add           # tokenized query -> intrinsic-biased search
-isa ADD              # mnemonic-like -> instruction-biased search
+isa VPADD            # mnemonic-like -> instruction-biased search
 isa                  # open the TUI
 ```
 

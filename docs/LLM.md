@@ -31,12 +31,12 @@ Payload shape (abridged):
   "result": {
     "intrinsic": "_mm_add_epi32",
     "signature": "__m128i _mm_add_epi32(__m128i a, __m128i b)",
-    "instructions": ["paddd"],
-    "instruction_refs": [{ "key": "...", "name": "...", "form": "...", "architecture": "...", "xed": "...", "resolution": "...", "match_count": 1 }],
+    "instructions": ["PADDD (XMM, XMM)"],
+    "instruction_refs": [{ "key": "...", "name": "...", "form": "...", "architecture": "...", "xed": "...", "resolution": "...", "match_count": "1" }],
     "isa": ["SSE2"],
     "lat": "1",
-    "cpi": "0.5",
-    "summary": "Add packed 32-bit integers."
+    "cpi": "0.25",
+    "summary": "Add packed 32-bit integers in \"a\" and \"b\", and store the results in \"dst\"."
   }
 }
 ```
