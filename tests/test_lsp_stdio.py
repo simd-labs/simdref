@@ -407,19 +407,28 @@ class LspEndToEndTests(unittest.TestCase):
 
     def test_gas_semicolon_stays_a_statement_separator_in_dot_s_file(self):
         uri = "file:///tmp/simdref_lsp_test.s"
-        self.server.open(uri, "nasm", "vaddps ymm0, ymm1, ymm2 ; vmulps ymm0, ymm0, ymm1\n")
-        hints = self.server.hints(uri)
-        # The ";" part is not a comment in a .s file, so its commas count: reads 5
-        # operands. ORDER BY architecture,key picks an unmasked 3-operand form first.
+        text = "vaddps ymm0, ymm1, ymm2 ; vmulps ymm0, ymm0, ymm1 # why; add\n"
+        self.server.open(uri, "nasm", text)
+        [hint] = self.server.hints(uri)
         self.assertEqual(
-            [h["label"] for h in hints],
-            ["Add Packed Single Precision Floating-Point Values."],
+            hint["label"], "Add Packed Single Precision Floating-Point Values.; Multi..."
         )
-        # "adc eax, ebx ; j, k" parses as 3 operands in a .s file even when the client
-        # sends languageId "nasm".
+        for name in ("vaddps", "vmulps"):
+            value = self.server.hover(uri, 0, text.index(name))["contents"]["value"]
+            self.assertIn(f"{name.upper()} (YMM, YMM, YMM)", value)
+        # "j, k" is a statement of its own, not two more operands of adc, even
+        # when the client sends languageId "nasm".
         self.server.open(uri, "nasm", "adc eax, ebx ; j, k\n")
-        # The 3-operand x86 form that names a 32-bit register, not the first ARM row.
-        self.assertIn("ADC (R32, M32, R32)", self.server.hover(uri, 0, 1)["contents"]["value"])
+        self.assertIn("ADC (R32, R32)", self.server.hover(uri, 0, 1)["contents"]["value"])
+
+    def test_gas_semicolon_in_a_string_or_a_comment_file_splits_nothing(self):
+        uri = "file:///tmp/simdref_lsp_test.s"
+        self.server.open(uri, "asm", '.ascii "a; ret"\nret\n')
+        self.assertEqual([h["position"]["line"] for h in self.server.hints(uri)], [1])
+        # Apple arm64 output: "; %bb.0:" shows that ";" opens a comment.
+        self.server.open(uri, "asm", "; %bb.0:\n\tadd x0, x1, x2 ; add w0, w1, w2\n")
+        [hint] = self.server.hints(uri)
+        self.assertNotIn(";", hint["label"])
 
     def test_asm_semicolon_comment_in_dot_nasm_file(self):
         uri = "file:///tmp/simdref_lsp_test.nasm"

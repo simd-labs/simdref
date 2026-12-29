@@ -1653,12 +1653,29 @@ def _intel_syntax(text: str, language_id: str, uri: str) -> tuple[bool, bool | N
     return False, None if x86 else False
 
 
+def _semicolon_ends_statement(text: str, language_id: str, uri: str) -> bool:
+    """True for GNU syntax. Lines that start with ";" show that it opens a comment."""
+    if ";" not in text or _semicolon_is_comment(language_id, uri):
+        return False
+    if _is_ptx_doc(language_id, uri) or _is_cuda_doc(language_id, uri):
+        return False
+    return not any(line.lstrip()[:1] == ";" for line in text.split("\n"))
+
+
+def _line_spans(line: str) -> list[tuple[int, int]]:
+    """The spans of the statements of a line, split where annotate splits."""
+    from simdref.annotate import _STATEMENT_END, _split_comment  # annotate imports lsp
+
+    ends = list(_STATEMENT_END.finditer(_split_comment(line)[0]))
+    return list(zip([0, *(e.end() for e in ends)], [*(e.start() for e in ends), len(line)]))
+
+
 def _asm_line_at(text: str, language_id: str, uri: str, offset: int) -> str | None:
     """Return the assembler segment that holds the text offset, or None.
 
     C/C++ documents hold assembler in string literals in asm(...) calls, so the
-    segment comes from _asm_literals. In every other document the whole source
-    line is the segment. Hover and inlay hints must call this one function so
+    segment comes from _asm_literals. In every other document the statement of
+    the source line is the segment. Hover and inlay hints must split alike so
     both parse the same text.
     """
     if _is_c_doc(language_id, uri):
@@ -1671,7 +1688,12 @@ def _asm_line_at(text: str, language_id: str, uri: str, offset: int) -> str | No
                         return body[low:high]
                 return body[spans[-1][0] :]
         return None
-    return text.split("\n")[text.count("\n", 0, offset)]
+    line = text.split("\n")[text.count("\n", 0, offset)]
+    if _semicolon_ends_statement(text, language_id, uri):
+        column = offset - (text.rfind("\n", 0, offset) + 1)
+        low, high = next(span for span in _line_spans(line) if column <= span[1])
+        return line[low:high]
+    return line
 
 
 def _offset_at(text: str, line: int, character: int) -> int:
@@ -1798,8 +1820,8 @@ def _asm_candidates(text: str, language_id: str, uri: str) -> list[tuple[int, st
     """The (source line, asm segment) items of a document, for hover and hints.
 
     C/C++ documents hold assembler in string literals; every other document
-    is its own source lines. Hover and inlay hints call this one function so
-    both judge the same texts.
+    is its own source lines, split into statements. Hover and inlay hints call
+    this one function so both judge the same texts.
     """
     if _is_c_doc(language_id, uri):
         return [
@@ -1808,7 +1830,10 @@ def _asm_candidates(text: str, language_id: str, uri: str) -> list[tuple[int, st
             for spaced in (body.replace("\\t", " "),)
             for low, high in asmline.statement_spans(spaced)
         ]
-    return list(enumerate(text.split("\n")))
+    lines = list(enumerate(text.split("\n")))
+    if _semicolon_ends_statement(text, language_id, uri):
+        return [(n, line[low:high]) for n, line in lines for low, high in _line_spans(line)]
+    return lines
 
 
 def _inlay_hints(conn, text: str, language_id: str, uri: str, start: int, end: int) -> list[dict]:
