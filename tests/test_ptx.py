@@ -11,6 +11,7 @@ from simdref.catkey import build_key
 from simdref.models import InstructionRecord
 from simdref.ptx import (
     BUNDLE_FORMAT,
+    _prose,
     derive_rows,
     op_chain,
     parse_ptx_instructions_payload,
@@ -609,3 +610,7 @@ def test_prose_reads_html_entities():
     assert rows[0]["description"]["Description"] == (
         "The base must be <= 31, the .shared::<scope> is optional."
     )
+
+
+def test_prose_has_no_link_icon():
+    assert _prose('<p>Table 41 Operations<a href="#t">\uf0c1</a></p>') == "Table 41 Operations"

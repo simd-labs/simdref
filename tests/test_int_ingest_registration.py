@@ -69,6 +69,15 @@ class GuideNotesTests(unittest.TestCase):
         self.assertEqual(len(b.notes), 1)
         self.assertIn("suppressed", b.notes[0].lower())
         self.assertEqual(plain.notes, [])
+        self.assertEqual([a.description, b.description], ["Round it.", "Suppress."])
+
+    def test_each_cited_note_has_its_text_without_tags(self):
+        rec = self._intrinsic("a", "Normalize it.\n\t[getmant_note]\n\t[sae_note].")
+        _attach_intel_guide_notes([rec])
+        self.assertEqual(rec.description, "Normalize it.")
+        self.assertEqual(len(rec.notes), 2)
+        self.assertIn("_MM_MANT_NORM_1_2     // interval [1, 2)\n", rec.notes[0])
+        self.assertNotIn("<", "".join(rec.notes))
 
     def test_existing_notes_are_kept(self):
         rec = self._intrinsic("a", "[round_note]")

@@ -429,7 +429,8 @@ def _prose(fragment: str) -> str:
     strip keeps the text runs as the page renders them.
     """
     flat = fragment.replace("\n", " ")
-    text = html.unescape(strip_html(flat, _PROSE_BLOCKS, generic=""))
+    # U+F0C1 is the link icon of a table caption.
+    text = html.unescape(strip_html(flat, _PROSE_BLOCKS, generic="")).replace("\uf0c1", "")
     lines = (" ".join(line.split()) for line in text.split("\n"))
     return "\n".join(line for line in lines if line)
 

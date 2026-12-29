@@ -21,6 +21,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `vmla_f32` and 19 other Arm intrinsics do not show pseudocode as an instruction.
 - The summaries and descriptions of RISC-V vector instructions agree with the ISA manual.
 - The formulas of the CUDA functions are readable: `erf` shows `2/√π ∫₀^(x) e^(−t²) dt`, and `__fma_rd` shows `x × y + z`. Before, they showed TeX source such as `\frac2\sqrt π` and `\times`.
+- The Intel intrinsics that take a rounding mode, an interval, a class mask or a string mode show the text of the Intel note. Before, 972 summaries ended with a mark such as `[getmant_note]`, and 196 of these intrinsics lacked a note.
+- The operation text of 1655 Arm intrinsics has one line for each list item. Before, the items ran together, such as `op1[i]op2[i]` for `svadclb_u32`.
 - PTX and RISC-V descriptions show `<` and `>`, not HTML entities. PTX descriptions show an exponent as `2^126`, not `2126`. The SM3 instructions have a summary.
 - `isa rdseed` and 13 other searches with a word as latency do not stop with an error.
 - `annotate --arch` with an unknown core does not say that x86 timings are missing.

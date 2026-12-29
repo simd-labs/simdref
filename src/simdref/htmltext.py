@@ -58,12 +58,13 @@ def _match_tags(names: tuple[str, ...], ignorecase: bool) -> Callable[[str, int]
         index = start + 1
         if index < len(text) and text[index] == "/":
             index += 1
-        probe = text[index : index + max(len(name) for name in names)]
-        if ignorecase:
-            probe = probe.casefold()
-        if not any(probe.startswith(name) for name in names):
+        end = index
+        while end < len(text) and text[end].isalnum():
+            end += 1
+        name = text[index:end]
+        if (name.casefold() if ignorecase else name) not in names:
             return None
-        stop = text.find(">", index)
+        stop = text.find(">", end)
         return stop + 1 if stop >= 0 else None
 
     return match
@@ -102,7 +103,7 @@ def strip_html(
 
     ``("br", (), repl)`` matches ``<br\\s*/?>``; ``("close", (name,), repl)``
     matches ``</name\\s*>``; ``("tags", (names...), repl)`` matches
-    ``</?name[^>]*>`` as a prefix. ``generic`` replaces every other span;
+    ``</?name\\b[^>]*>``. ``generic`` replaces every other span;
     ``None`` keeps those spans verbatim.
     """
     for kind, names, repl in rules:

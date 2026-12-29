@@ -630,7 +630,22 @@ def _strip_markdown_html(value: str) -> str:
 _ARM_TAG_RULES = (
     (
         "tags",
-        ("pre", "p", "code", "strong", "em", "span", "div", "h4", "ul", "ol", "li", "b", "i"),
+        (
+            "pre",
+            "p",
+            "code",
+            "strong",
+            "em",
+            "span",
+            "div",
+            "h4",
+            "ul",
+            "ol",
+            "li",
+            "b",
+            "i",
+            "img",
+        ),
         "",
     ),
 )
@@ -638,7 +653,9 @@ _ARM_TAG_RULES = (
 
 def _arm_html_to_text(value: str) -> str:
     text = value.replace("<br>", "\n").replace("<br/>", "\n").replace("<br />", "\n")
-    text = text.replace("</p>", "\n\n").replace("</pre>", "\n").replace("</h4>", "\n")
+    text = text.replace("</p>", "\n\n")
+    for tag in ("</pre>", "</h4>", "</li>"):
+        text = text.replace(tag, "\n")
     text = text.replace("<sup>", "^").replace("</sup>", "")
     text = strip_html(unwrap_anchors(text), _ARM_TAG_RULES)
     return squeeze(html.unescape(text))
@@ -662,6 +679,9 @@ def _arm_live_operation_sections(
     content = str((operations.get(operation_id) or {}).get("content") or "").strip()
     if not content:
         return {}
+    # Only here: "<dt>" in a description is a placeholder for the element size.
+    for tag, repl in (("<dt>", ""), ("<dd>", ""), ("</dt>", "\n"), ("</dd>", "\n")):
+        content = content.replace(tag, repl)
     text = _arm_html_to_text(content)
     if text.startswith("Operation\n"):
         text = text[len("Operation\n") :].strip()
@@ -1642,10 +1662,10 @@ def _backfill_amx_tile_summaries(
 
 
 def _attach_intel_guide_notes(intrinsics: Any) -> None:
-    """Copy the round and SAE guide note text onto intrinsics that cite it.
+    """Put the text of a cited guide note in the place of its ``[note_name]``.
 
-    ``notes.json`` lives in ``vendor/intel_guide/``; intrinsics reference a
-    note as ``[note_name]`` in their description text.
+    ``notes.json`` lives in ``vendor/intel_guide/``. The mark leaves the
+    description and the text goes into ``notes``.
     """
     from simdref.perf_sources.intel_guide import default_vendor_dir
 
@@ -1653,12 +1673,14 @@ def _attach_intel_guide_notes(intrinsics: Any) -> None:
     if not notes_file.is_file():
         return
     notes = json.loads(notes_file.read_text(encoding="utf-8"))
-    wanted = [name for name in notes if name == "sae_note" or name.startswith("round")]
+    texts = {name: strip_html(text, (), generic="\n").strip() for name, text in notes.items()}
     for intrinsic in intrinsics:
-        for name in wanted:
-            text = notes[name]
-            if f"[{name}]" in intrinsic.description and text not in intrinsic.notes:
-                intrinsic.notes.append(text)
+        for name, text in texts.items():
+            before, mark, after = intrinsic.description.partition(f"[{name}]")
+            if mark:
+                intrinsic.description = f"{before.rstrip()} {after.strip(' .')}".strip()
+                if text not in intrinsic.notes:
+                    intrinsic.notes.append(text)
 
 
 def _ingest_perf_sources(
