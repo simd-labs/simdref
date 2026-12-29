@@ -120,3 +120,27 @@ def test_help_screen_fits_80x24_and_names_each_action():
             assert "1-9" in text and "to close" in text
 
     asyncio.run(scenario())
+
+
+def test_expand_all_holds_for_the_next_entry():
+    async def scenario():
+        app = SimdrefApp(initial_query="vaddps")
+        async with app.run_test(size=(120, 40)) as pilot:
+            await _settle(app, pilot)
+
+            def collapsed():
+                return [s.collapsed for s in app.query("#detail-scroll Collapsible")]
+
+            app.query_one("#detail-scroll").focus()
+            await pilot.press("f")
+            await pilot.press("2")
+            await _settle(app, pilot)
+            assert collapsed() and not any(collapsed())
+            await pilot.press("f")
+            assert all(collapsed())
+            await pilot.press("1")
+            await _settle(app, pilot)
+            await pilot.press("f")
+            assert not any(collapsed())
+
+    asyncio.run(scenario())

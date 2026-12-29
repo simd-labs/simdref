@@ -2082,6 +2082,7 @@ class SimdrefApp(App):
             elif tag == "collapsible":
                 _, renderable, title, collapsed = section
                 body = Static(renderable, markup=False)
+                collapsed = collapsed and not self._all_expanded
                 container.mount(Collapsible(body, title=Content(title), collapsed=collapsed))
             elif tag == "related":
                 _, title, entries = section
@@ -2437,7 +2438,7 @@ class SimdrefApp(App):
     ) -> None:
         lang = "tex" if math else _CODE_SECTION_LANG.get(title)
         renderable = Syntax(body, lang, theme="monokai", word_wrap=True) if lang else body
-        expanded = title in _EXPANDED_SECTIONS or self._all_expanded
+        expanded = title in _EXPANDED_SECTIONS
         payload.append(("collapsible", renderable, title, not expanded))
 
     # ------------------------------------------------------------------
