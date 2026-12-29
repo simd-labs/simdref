@@ -468,7 +468,12 @@ def _raw_uops_instructions(source: str | Path) -> list[dict[str, Any]]:
             entry: dict[str, Any] = {"measurement": {}, "latencies": []}
             for grandchild in child:
                 if grandchild.tag == "measurement":
-                    entry["measurement"] = dict(grandchild.attrib)
+                    # 2^63 marks a failed measurement; a row must not show it.
+                    entry["measurement"] = {
+                        key: value
+                        for key, value in grandchild.attrib.items()
+                        if value != "9223372036854775808.00"
+                    }
                     entry["latencies"] = [
                         dict(latency.attrib) for latency in grandchild.findall("./latency")
                     ]

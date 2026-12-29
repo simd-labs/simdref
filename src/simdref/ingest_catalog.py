@@ -1265,7 +1265,12 @@ def _parse_uops_xml_keyed(source: str | Path) -> tuple[list[InstructionRecord], 
                 }
                 for grandchild in child:
                     if grandchild.tag == "measurement":
-                        arch_entry["measurement"] = dict(grandchild.attrib)
+                        # uops.info writes 2^63 for a failed measurement.
+                        arch_entry["measurement"] = {
+                            key: value
+                            for key, value in grandchild.attrib.items()
+                            if value != "9223372036854775808.00"
+                        }
                         for latency in grandchild.findall("./latency"):
                             arch_entry["latencies"].append(dict(latency.attrib))
                     elif grandchild.tag == "doc":

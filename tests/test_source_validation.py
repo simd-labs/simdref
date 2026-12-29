@@ -284,6 +284,24 @@ class UopsRowValidationTests(unittest.TestCase):
         self.assertGreater(self.last_failures, 0, text)
         self.assertIn("missing measurements for VFOO", text)
 
+    def test_a_failed_measurement_must_be_dropped(self):
+        module = _load_validate_sources()
+        failed = "9223372036854775808.00"
+        with tempfile.TemporaryDirectory() as tmp:
+            xml_path = Path(tmp) / "instructions.xml"
+            xml_path.write_text(
+                UOPS_MEASUREMENT_FIXTURE.replace(
+                    'TP_loop="0.17"', f'TP_loop="0.17" TP_unrolled="{failed}"'
+                )
+            )
+            text = self._run_validator(module, xml_path)
+            self.assertEqual(self.last_failures, 0, text)
+            rows = _load_rows(module, xml_path)
+            target = next(row for row in rows if row.arch_details)
+            target.arch_details["MTL-E"]["measurement"]["TP_unrolled"] = failed
+            text = self._run_validator(module, xml_path, rows)
+        self.assertIn("missing measurements for VFOO", text)
+
     def test_same_iform_sibling_cannot_hide_measurement_loss(self):
         # Two parsed rows share one iform; clearing one row's measurements
         # must fail, even though the sibling row still covers the data.

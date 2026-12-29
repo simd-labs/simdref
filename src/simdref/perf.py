@@ -279,7 +279,7 @@ def _cpi_values(details: dict[str, Any], iclass: str | None = None) -> list[str]
     if _measurement_is_harness_contaminated(iclass):
         return []
     measurement = details.get("measurement") or {}
-    for key in ("TP_loop", "TP", "TP_unrolled", "TP_ports"):  # as perf_row_values
+    for key in ("TP_loop", "TP", "TP_unrolled", "TP_ports"):
         if value := measurement.get(key):
             return [value]
     return []
@@ -402,17 +402,15 @@ def perf_row_values(details: dict[str, Any], operands=None) -> tuple[str, str]:
     - LAT is :func:`latency_bounds` over the operand pairs of the row:
       ``"MIN-MAX"`` when a pair stores a range, else the largest value.
       *operands* is the record's ``operand_details``.
-    - CPI is the rule the CLI uses today: ``TP_loop`` when present, else
-      ``TP``, else ``"-"``. ``TP_unrolled`` and ``TP_ports`` are not picked.
+    - CPI is the first of ``TP_loop``, ``TP``, ``TP_unrolled`` and
+      ``TP_ports`` that the row has.
     """
     bounds = latency_bounds(details, operands)
     if bounds is None:
         lat = best_numeric(latency_cycle_values(details.get("latencies") or []))
     else:
         lat = bounds[1] if bounds[0] == bounds[1] else f"{bounds[0]}-{bounds[1]}"
-    measurement = details.get("measurement") or {}
-    cpi = measurement.get("TP_loop") or measurement.get("TP") or "-"
-    return lat, cpi
+    return lat, next(iter(_cpi_values(details)), "-")
 
 
 # ---------------------------------------------------------------------------

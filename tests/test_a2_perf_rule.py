@@ -69,6 +69,19 @@ class PerfRowRuleTests(unittest.TestCase):
         details = {"measurement": {"TP": "2.00"}, "latencies": []}
         self.assertEqual(perf_row_values(details), ("-", "2.00"))
 
+    def test_failed_loop_measurement_gives_the_unrolled_cpi(self):
+        from simdref.ingest_catalog import parse_uops_xml
+
+        # RDRAND (R16) on BDW: uops.info has 2^63 for the loop.
+        xml = """<root><extension name="RDRAND"><instruction asm="RDRAND" string="RDRAND (R16)"
+            iclass="RDRAND" isa-set="RDRAND"><architecture name="BDW">
+            <measurement TP_loop="9223372036854775808.00" TP_unrolled="2088.43" uops="16"/>
+            </architecture></instruction></extension></root>"""
+        [record] = parse_uops_xml(xml)
+        details = record.arch_details["BDW"]
+        self.assertNotIn("TP_loop", details["measurement"])
+        self.assertEqual(perf_row_values(details), ("-", "2088.43"))
+
     def test_missing_data_gives_dashes(self):
         self.assertEqual(perf_row_values({}), ("-", "-"))
 
