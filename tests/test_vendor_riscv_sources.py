@@ -12,6 +12,8 @@ sys.path.insert(0, str(REPO_ROOT / "tools"))
 
 import vendor_riscv_sources as vendor  # noqa: E402
 
+from simdref.riscv import _infer_intrinsic_policy  # noqa: E402
+
 YAML = "https://github.com/riscv/riscv-unified-db/blob/c0ffee/spec/std/isa/inst/X/x.yaml"
 
 ADD_YAML = """\
@@ -225,3 +227,19 @@ def test_pseudoinstruction_intrinsic_links_the_base_instruction(intrinsic, expec
     base = dict.fromkeys([*vendor.PSEUDO_INSTRUCTIONS.values(), "vmslt.vx"], {})
     lookup = vendor.build_instruction_lookup(base)
     assert vendor.infer_instruction_mnemonic(intrinsic, lookup) == expected
+
+
+@pytest.mark.parametrize("infer", [vendor.infer_intrinsic_policy, _infer_intrinsic_policy])
+@pytest.mark.parametrize(
+    ("intrinsic", "expected"),
+    [
+        # The "_m_" of the mnemonic vcpop.m, viota.m or vmmv.m is not a mask suffix.
+        ("__riscv_vcpop_m_b1", ("agnostic", "unmasked")),
+        ("__riscv_vcpop_m_b1_m", ("agnostic", "masked")),
+        ("__riscv_viota_m_u16m1_tu", ("tu", "unmasked")),
+        ("__riscv_viota_m_u16m1_tumu", ("tumu", "masked")),
+        ("__riscv_vmmv_m_b1", ("agnostic", "unmasked")),
+    ],
+)
+def test_mask_suffix_is_the_end_of_the_name(infer, intrinsic, expected):
+    assert infer(intrinsic) == expected

@@ -447,11 +447,7 @@ def iter_instruction_files(udb_root: Path) -> list[Path]:
 def infer_intrinsic_policy(name: str) -> tuple[str, str]:
     lowered = name.casefold()
     policy = "agnostic"
-    masking = (
-        "masked"
-        if lowered.endswith(("_m", "_mu", "_tum", "_tumu")) or "_m_" in lowered
-        else "unmasked"
-    )
+    masking = "masked" if lowered.endswith(("_m", "_mu", "_tum", "_tumu")) else "unmasked"
     for suffix in POLICY_SUFFIXES:
         if lowered.endswith(suffix):
             policy = suffix.removeprefix("_")

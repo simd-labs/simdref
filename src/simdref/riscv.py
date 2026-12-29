@@ -482,11 +482,7 @@ def parse_riscv_instruction_payload(text: str) -> list[InstructionRecord]:
 def _infer_intrinsic_policy(name: str) -> tuple[str, str]:
     lowered = name.casefold()
     policy = "agnostic"
-    masking = (
-        "masked"
-        if lowered.endswith(("_m", "_mu", "_tum", "_tumu")) or "_m_" in lowered
-        else "unmasked"
-    )
+    masking = "masked" if lowered.endswith(("_m", "_mu", "_tum", "_tumu")) else "unmasked"
     for suffix in ("_tumu", "_tum", "_mu", "_tu"):
         if lowered.endswith(suffix):
             policy = suffix.removeprefix("_")
