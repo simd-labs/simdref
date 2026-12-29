@@ -81,6 +81,39 @@ def _live_records():
     return {record.name: record for record in parse_arm_intrinsics_json_bundle(payload)}
 
 
+class SveNameAndTextTests(unittest.TestCase):
+    def _record(self, **item):
+        from simdref.ingest_catalog import parse_arm_intrinsics_json_bundle
+
+        payload = {"intrinsics_json": json.dumps([{"SIMD_ISA": ["SVE"], **item}])}
+        return parse_arm_intrinsics_json_bundle(payload)[0]
+
+    def test_name_is_the_full_c_name(self):
+        for raw, name in (
+            ("svld1_gather_[s32]index_f32", "svld1_gather_s32index_f32"),
+            ("svadrb[_u32base]_[s32]offset", "svadrb_u32base_s32offset"),
+            ("svadd[_n_f16]_m", "svadd_n_f16_m"),
+        ):
+            with self.subTest(raw=raw):
+                record = self._record(name=raw)
+                self.assertEqual(record.name, name)
+                self.assertIn(f"{name}(", record.signature)
+
+    def test_description_is_plain_text(self):
+        for raw, text in (
+            (
+                '<p>Interleave.</p><p>This diagram shows it:</p><p><img src="z.svg"/></p>',
+                "Interleave.",
+            ),
+            (
+                "scale by 2<sup>-UInt(FPMR.LSCALE[3:0])</sup>, and",
+                "scale by 2^-UInt(FPMR.LSCALE[3:0]), and",
+            ),
+        ):
+            with self.subTest(raw=raw):
+                self.assertEqual(self._record(name="svzip1_s16", description=raw).description, text)
+
+
 class SveSmeHeaderTests(unittest.TestCase):
     def test_sve_items_tagged_sme_still_declare_arm_sve_h(self):
         # Real arm-intrinsics rows, one per CI failure group: each pairs

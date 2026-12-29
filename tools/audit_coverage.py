@@ -37,7 +37,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT / "src"))
 
 from simdref import ingest_sources as src  # noqa: E402
-from simdref.ingest_catalog import parse_intel_payload  # noqa: E402
+from simdref.ingest_catalog import _normalize_arm_intrinsic_name, parse_intel_payload  # noqa: E402
 from simdref.storage import load_catalog  # noqa: E402
 
 DEFAULT_THRESHOLD = 0.95
@@ -97,13 +97,8 @@ def _extract_arm_intrinsic_names(text: str) -> set[str]:
         n = item.get("name") or item.get("intrinsic") or item.get("intrinsic_name") or ""
         if not isinstance(n, str) or not n:
             continue
-        # Arm inventory encodes optional prefix/suffix alternatives with
-        # brackets (e.g. ``[__arm_]vddupq[_n]_u8``). Normalise by stripping
-        # all bracket groups — the catalog always stores one canonical
-        # entry per line of the upstream JSON.
-        canonical = re.sub(r"\[[^\]]*\]", "", n)
-        if canonical:
-            names.add(canonical)
+        # The brackets mark the optional parts of a name. The catalog has the full name.
+        names.add(_normalize_arm_intrinsic_name(n))
     return names
 
 
@@ -363,7 +358,7 @@ def _diff_source(spec: dict) -> dict:
     return {
         "label": spec["label"],
         "fetched_version": getattr(version, "version", ""),
-        "fetched_url": getattr(version, "url", ""),
+        "fetched_url": getattr(version, "url", "").removeprefix(f"{REPO_ROOT}/"),
         "upstream": len(upstream_names),
         "local": len(local),
         "matched": len(matched),

@@ -609,7 +609,7 @@ def _arm_instruction_refs_from_field(value: str) -> list[dict[str, str]]:
 
 
 def _normalize_arm_intrinsic_name(name: str) -> str:
-    return name.strip().replace("[_", "_").replace("]", "")
+    return name.strip().replace("[", "").replace("]", "")
 
 
 _MD_TAG_RULES = (("tags", ("code", "strong", "em", "span", "p", "div"), ""),)
@@ -633,6 +633,7 @@ _ARM_TAG_RULES = (
 def _arm_html_to_text(value: str) -> str:
     text = value.replace("<br>", "\n").replace("<br/>", "\n").replace("<br />", "\n")
     text = text.replace("</p>", "\n\n").replace("</pre>", "\n").replace("</h4>", "\n")
+    text = text.replace("<sup>", "^").replace("</sup>", "")
     text = strip_html(unwrap_anchors(text), _ARM_TAG_RULES)
     return squeeze(html.unescape(text))
 
@@ -752,7 +753,10 @@ def parse_arm_intrinsics_json_bundle(payload: dict[str, Any]) -> list[IntrinsicR
             IntrinsicRecord(
                 name=name,
                 signature=f"{str((item.get('return_type') or {}).get('value') or '').strip()} {name}({', '.join(args)})".strip(),
-                description=str(item.get("description") or "").strip(),
+                # The catalog has no pictures, so the text that introduces one goes too.
+                description=_arm_html_to_text(str(item.get("description") or "")).split(
+                    "\n\nThis diagram"
+                )[0],
                 # "SME and SME2" on an SVE/SVE2 item marks SME availability,
                 # not the header: ACLE declares those in arm_sve.h.
                 header=(

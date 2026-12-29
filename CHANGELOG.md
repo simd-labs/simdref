@@ -11,6 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The summary of a PTX row quotes the sentence of the notes that names the instruction. Before, it could show the version or the GPU target of another form, such as `sm_90` for `add`.
 - CUDA intrinsics such as `clock` have the GPU target of their own row.
+- 435 SVE intrinsics have their C name, such as `svld1_gather_s32index_f32`. Before, the name had a stray `[`, and an exact query did not find it.
+- The descriptions of 76 Arm intrinsics have no HTML tags.
 - `isa rdseed` and 13 other searches with a word as latency do not stop with an error.
 - `annotate --arch` with an unknown core does not say that x86 timings are missing.
 
