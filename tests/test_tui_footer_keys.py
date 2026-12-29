@@ -9,7 +9,7 @@ import pytest
 
 pytest.importorskip("textual")
 
-from textual.widgets import Input, ListView
+from textual.widgets import Collapsible, Input, ListView
 
 from simdref.storage import SQLITE_PATH, sqlite_schema_is_current
 from simdref.tui import SimdrefApp
@@ -53,5 +53,42 @@ def test_bound_keys_run_their_action_and_other_keys_refine_the_search(focus):
                 query.value = "vpermd"
                 await press("q")
                 assert query.value == "vpermd" and app._exit
+
+    asyncio.run(scenario())
+
+
+async def _settle(app, pilot):
+    await app.workers.wait_for_complete()
+    await pilot.pause()
+
+
+def test_search_tab_actions_do_nothing_on_the_annotate_tab():
+    async def scenario():
+        app = SimdrefApp(initial_query="vpermd")
+        copied: list[str] = []
+        with patch.object(
+            SimdrefApp, "_copy_to_clipboard", lambda _self, text: copied.append(text)
+        ):
+            async with app.run_test(size=(120, 40)) as pilot:
+                await _settle(app, pilot)
+                await pilot.press("ctrl+t")
+                await _settle(app, pilot)
+                detail = app.query_one("#detail-scroll")
+                sections = [s.collapsed for s in app.query(Collapsible)]
+                for focus in ("#ann-output", "#ann-output-wrap"):
+                    widget = app.query_one(focus)
+                    widget.focus()
+                    await pilot.press("c", "2", "f", "j", "escape", "x")
+                    await _settle(app, pilot)
+                    assert app.focused is widget, app.focused
+                assert copied == [] and app.query_one("#search-input", Input).value == "vpermd"
+                assert [s.collapsed for s in app.query(Collapsible)] == sections
+                assert detail.children and app.query_one("#results-list", ListView).index == 0
+                assert not {"c", "f", "1-9", "escape"} & set(app.screen.active_bindings)
+                await pilot.press("slash")
+                await _settle(app, pilot)
+                app.query_one("#results-list").focus()
+                await pilot.pause()
+                assert {"c", "f", "escape"} <= set(app.screen.active_bindings)
 
     asyncio.run(scenario())

@@ -162,6 +162,11 @@ from simdref.storage import (
 from simdref.models import InstructionRecord, IntrinsicRecord
 from simdref.ui_labels import UI_LABELS
 
+# Actions on the Search tab widgets; they are off while that tab is hidden.
+_SEARCH_TAB_ACTIONS = frozenset(
+    {"back", "toggle_all", "pick", "copy_detail", "list_cursor_down", "list_cursor_up"}
+)
+
 _INITIAL_RESULT_BATCH = 50
 _RESULT_BATCH_SIZE = 10
 _RESULT_PREFETCH_THRESHOLD = 5
@@ -2511,6 +2516,7 @@ class SimdrefApp(App):
             switcher.current = f"view-{name}"
         except Exception:
             return
+        self.refresh_bindings()
         for btn_id, active in (
             ("tab-search", name == "search"),
             ("tab-annotate", name == "annotate"),
@@ -2531,6 +2537,9 @@ class SimdrefApp(App):
                 self.query_one("#search-input", Input).focus()
         except Exception:
             pass
+
+    def check_action(self, action: str, parameters: tuple[object, ...]) -> bool | None:
+        return action not in _SEARCH_TAB_ACTIONS or self._current_tab() == "search"
 
     def action_switch_tab(self) -> None:
         self._set_tab("search" if self._current_tab() == "annotate" else "annotate")
@@ -2877,7 +2886,7 @@ class SimdrefApp(App):
             return
 
         focused = self.focused
-        if isinstance(focused, (ListView, VerticalScroll)):
+        if self._current_tab() == "search" and isinstance(focused, (ListView, VerticalScroll)):
             if self._refine_search_from_key(event):
                 return
 
