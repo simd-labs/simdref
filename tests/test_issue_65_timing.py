@@ -9,6 +9,8 @@ from __future__ import annotations
 import json
 from dataclasses import replace
 
+import pytest
+
 from simdref import annotate as annotate_mod
 from simdref import cli, queries
 from simdref.annotate import (
@@ -317,6 +319,23 @@ def test_a_form_range_reaches_each_reader(monkeypatch, capsys):
 def test_an_intrinsic_takes_the_low_end_of_a_range(monkeypatch):
     monkeypatch.setattr(queries, "linked_instruction_records", lambda *_, **__: [FDIV_V2])
     assert queries.intrinsic_perf_summary_runtime(None, None, {}) == ("10", "2.50")
+
+
+@pytest.mark.parametrize(
+    ("pairs", "expected"),
+    [
+        ([("variable", "-")], ("variable", "-")),
+        ([("ucode", "72.5"), ("3.0-5.0", "ucode")], ("3", "72.50")),
+        ([("-", "-"), ("", "")], ("-", "-")),
+    ],
+)
+def test_an_intrinsic_with_a_word_for_its_latency(monkeypatch, pairs, expected):
+    rows = iter(pairs)
+    monkeypatch.setattr(
+        queries, "linked_instruction_records", lambda *_, **__: [FDIV_V2] * len(pairs)
+    )
+    monkeypatch.setattr(queries, "variant_perf_summary", lambda *_: next(rows))
+    assert queries.intrinsic_perf_summary_runtime(None, None, {}) == expected
 
 
 # XOR (R32, R32) on SKX: uops.info times "xor eax, eax" apart in *_same_reg.

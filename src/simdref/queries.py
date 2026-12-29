@@ -11,7 +11,7 @@ from __future__ import annotations
 import sqlite3
 from typing import TYPE_CHECKING
 
-from simdref.perf import record_iclass, variant_perf_summary
+from simdref.perf import _is_numeric, best_numeric, record_iclass, variant_perf_summary
 from simdref.perf_sources.merge import donor_source_kinds
 from simdref.storage import load_instruction_from_db
 
@@ -142,8 +142,9 @@ def intrinsic_perf_summary_runtime(
         variant_perf_summary(record.arch_details, record_iclass(record)) for record in linked
     ]
     # A row without a plain number gives its "min-max" range; the low end is the best.
-    latencies = [float(lat.partition("-")[0]) for lat, _ in perf_pairs if lat not in {"-", ""}]
-    cpis = [float(cpi.partition("-")[0]) for _, cpi in perf_pairs if cpi not in {"-", ""}]
-    lat = str(min(latencies)).rstrip("0").rstrip(".") if latencies else "-"
-    cpi = f"{min(cpis):.2f}" if cpis else "-"
-    return lat, cpi
+    # A core can also have a word such as "variable" or "ucode" as its latency.
+    lat = best_numeric([lat.partition("-")[0] for lat, _ in perf_pairs if lat not in {"-", ""}])
+    cpi = best_numeric([cpi.partition("-")[0] for _, cpi in perf_pairs if cpi not in {"-", ""}])
+    if _is_numeric(lat):
+        lat = str(float(lat)).rstrip("0").rstrip(".")
+    return lat, f"{float(cpi):.2f}" if _is_numeric(cpi) else cpi
