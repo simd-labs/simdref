@@ -22,6 +22,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `annotate` reads files that are not UTF-8, and U+2028 or a form feed in a comment does not end the line.
 - `annotate` picks the broadcast form for `BCST` operands of Intel-syntax GNU listings.
 - `annotate` shows the loop throughput, as the timing table does. The best CPI in search results is a value of that table: before, 3255 of 18428 instruction forms showed a lower value, such as 0.17 for `ADC (AL, I8)`.
+- `annotate` names the `B.CS` and `B.CC` rows for the GCC spellings `bcs` and `bcc`.
+- The command line and the TUI show bracketed catalog text such as `[tu]` and `vs2[i]` as written.
+- TUI: a query or a record that contains `[/x]` does not end the program.
+- TUI: the Search tab keys do nothing on the Annotate tab, whose status line now counts Arm rows.
+- TUI: results and details stay visible at 40x15. The help screen fits 80x24 and names each action. "Expand all" also applies to the next entry.
+- LSP: hover and hints show the rows that `annotate` shows, also in Intel-syntax `.s` files, in the output of `gcc -g -S` and for each statement of `a; b`.
+- LSP: a form feed or U+2028 does not shift the hovered line, and hover near the end of a long file does not take seconds.
+- LSP: completion inserts the mnemonic, not the catalog key, and offers only PTX in `.ptx` files and x86 in `.asm` files.
+- LSP: a bad or out-of-order message gets a JSON-RPC error and does not end the server.
 
 ## [0.0.22], 2026-12-29
 
