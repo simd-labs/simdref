@@ -48,6 +48,7 @@ from rich.progress import (
     TimeRemainingColumn,
     TransferSpeedColumn,
 )
+from typer.completion import completion_init
 from typer.core import TyperGroup
 
 # Stderr-only Console for bootstrap/download status. Must not share stdout with
@@ -440,7 +441,7 @@ def _build_runtime_locally(*, man_dir: Path, include_sdm: bool = False) -> None:
         try:
             archive_path = refresh_local_arm_a64_archive(on_progress=on_progress)
         except Exception as exc:
-            err_console.print(f"AARCHMRS download failed: {exc}", style="red")
+            err_console.print(f"AARCHMRS download failed: {exc}", style="red", markup=False)
             raise typer.Exit(code=1) from exc
         status(f"AARCHMRS archive ready at {archive_path}")
         status("Building local catalog")
@@ -471,16 +472,13 @@ def _refresh_runtime_from_existing_catalog() -> None:
     renders pages on demand and ``simdref install-manpages`` / ``simdref
     web`` remain explicit opt-ins.
     """
-    if CATALOG_PATH.exists():
-        catalog = load_catalog()
-    elif SQLITE_PATH.exists():
-        catalog = load_catalog_from_db()
-    else:
+    if not CATALOG_PATH.exists() and not SQLITE_PATH.exists():
         err_console.print(
             "no local catalog to rebuild from — run `simdref update` with network access",
             style="red",
         )
         raise typer.Exit(code=1)
+    catalog = _load_local_catalog()
     build_sqlite(catalog)
     err_console.print(
         f"refreshed runtime from existing catalog with {len(catalog.intrinsics)} intrinsics and {len(catalog.instructions)} instructions",
@@ -572,30 +570,54 @@ def _bootstrap_interactive() -> None:
         "\n[bold]No catalog found.[/bold] Running one-time bootstrap: "
         "downloading pre-built data (~minutes on first run)...\n"
     )
-    err_console.print(f"  target: {DATA_DIR}", style="dim")
+    err_console.print(f"  target: {DATA_DIR}", style="dim", markup=False)
     err_console.print(
         "  to pre-fetch explicitly next time, run [cyan]simdref update[/cyan].\n",
         style="dim",
     )
     non_tty_stdout = not sys.stdout.isatty()
     if non_tty_stdout:
-        typer.echo(f"simdref: bootstrapping catalog (downloading release assets to {DATA_DIR}) ...")
+        typer.echo(
+            f"simdref: bootstrapping catalog (downloading release assets to {DATA_DIR}) ...",
+            err=True,
+        )
     _download_release_or_fallback()
     if non_tty_stdout:
-        typer.echo("simdref: catalog bootstrap complete")
+        typer.echo("simdref: catalog bootstrap complete", err=True)
+
+
+_CATALOG_READ_ERRORS = (sqlite3.DatabaseError, OSError, ValueError, _MsgpackUnpackException)
+
+
+def _load_local_catalog():
+    """The catalog from the msgpack snapshot, else from the database.
+
+    The snapshot is pruned after install/update, and it can be damaged.
+    """
+    path = CATALOG_PATH if CATALOG_PATH.exists() else SQLITE_PATH
+    try:
+        try:
+            if path == CATALOG_PATH:
+                return load_catalog()
+        except _CATALOG_READ_ERRORS:
+            if not SQLITE_PATH.exists():
+                raise
+            path = SQLITE_PATH
+        return load_catalog_from_db()
+    except _CATALOG_READ_ERRORS as exc:
+        err_console.print(
+            f"cannot read the catalog ({path}): {exc} — run `isa update`",
+            style="red",
+            markup=False,
+        )
+        raise typer.Exit(code=1) from exc
 
 
 def ensure_catalog():
-    """Load (or bootstrap) the in-memory catalog.
-
-    The msgpack snapshot is pruned after install/update; fall back to the
-    SQLite runtime when only the database is left.
-    """
+    """Load (or bootstrap) the in-memory catalog."""
     if not CATALOG_PATH.exists() and not SQLITE_PATH.exists():
         _bootstrap_interactive()
-    if CATALOG_PATH.exists():
-        return load_catalog()
-    return load_catalog_from_db()
+    return _load_local_catalog()
 
 
 def ensure_runtime() -> None:
@@ -999,7 +1021,9 @@ def _smart_lookup(
         try:
             sm_number(sm)
         except ValueError:
-            err_console.print(f"--sm {sm!r} is not an sm level (want sm_XX)", style="red")
+            err_console.print(
+                f"--sm {sm!r} is not an sm level (want sm_XX)", style="red", markup=False
+            )
             return 1
     state = FilterState(min_sm=sm or "")
     with contextlib.closing(open_db()) as conn:
@@ -1034,6 +1058,7 @@ def _smart_lookup(
             err_console.print(
                 f"no match for {query!r} (non-interactive; run in a TTY to search).",
                 style="yellow",
+                markup=False,
             )
             return 2
     return _run_tui(initial_query=query, initial_preset=preset)
@@ -1044,11 +1069,14 @@ def _print_unknown_arch(raw: str, *, bold: bool = False) -> None:
     from simdref.perf_sources.cores import supported_core_ids
 
     if bold:
+        from rich.markup import escape as _markup_escape
+
         err_console.print(
-            f"[bold red]arch {raw!r} is not in the local catalog.[/bold red]", style="red"
+            f"[bold red]arch {_markup_escape(repr(raw))} is not in the local catalog.[/bold red]",
+            style="red",
         )
     else:
-        err_console.print(f"arch {raw!r} is not in the local catalog.", style="red")
+        err_console.print(f"arch {raw!r} is not in the local catalog.", style="red", markup=False)
     err_console.print(f"supported cores: {', '.join(supported_core_ids())}", style="yellow")
 
 
@@ -1086,7 +1114,7 @@ def _print_non_interactive_summary(
     if records is None:
         records = _find_instructions_fast(query)
     if not records:
-        err_console.print(f"no instruction match for {query!r}", style="yellow")
+        err_console.print(f"no instruction match for {query!r}", style="yellow", markup=False)
         return 2
 
     # uops.info records a core only for encodings it can execute, so an absent
@@ -1256,16 +1284,16 @@ def annotate(
         raise typer.Exit(code=_run_tui(initial_view="annotate"))
 
     if agg not in {"avg", "median", "best", "worst"}:
-        err_console.print(f"invalid --agg value: {agg}", style="red")
+        err_console.print(f"invalid --agg value: {agg}", style="red", markup=False)
         raise typer.Exit(code=1)
     if unknown not in {"keep", "drop", "mark"}:
-        err_console.print(f"invalid --unknown value: {unknown}", style="red")
+        err_console.print(f"invalid --unknown value: {unknown}", style="red", markup=False)
         raise typer.Exit(code=1)
     if fmt not in {"sa", "md", "json"}:  # "md" is an old name of "sa"
-        err_console.print(f"invalid --format value: {fmt}", style="red")
+        err_console.print(f"invalid --format value: {fmt}", style="red", markup=False)
         raise typer.Exit(code=1)
     if isa not in {"x86", "arm", "riscv", "auto"}:
-        err_console.print(f"invalid --isa value: {isa}", style="red")
+        err_console.print(f"invalid --isa value: {isa}", style="red", markup=False)
         raise typer.Exit(code=1)
 
     ensure_runtime()
@@ -1307,7 +1335,10 @@ def annotate(
         default_out = Path("-")
     else:
         if not input_path.exists():
-            err_console.print(f"input not found: {input_path}", style="red")
+            err_console.print(f"input not found: {input_path}", style="red", markup=False)
+            raise typer.Exit(code=1)
+        if input_path.is_dir():
+            err_console.print(f"input is a directory: {input_path}", style="red", markup=False)
             raise typer.Exit(code=1)
         # A Latin-1 comment goes through unchanged; str.splitlines also splits at U+2028.
         with input_path.open(encoding="utf-8", errors="surrogateescape") as source:
@@ -1319,6 +1350,13 @@ def annotate(
         )
 
     out_path = output if output is not None else default_out
+    if not input_is_stdin and str(out_path) != "-" and out_path.resolve() == input_path.resolve():
+        err_console.print(
+            f"output path is the same as input ({input_path}): annotate would overwrite the source",
+            style="red",
+            markup=False,
+        )
+        raise typer.Exit(code=1)
     opts = AnnotateOptions(
         performance=performance,
         docs=docs,
@@ -1364,8 +1402,12 @@ def annotate(
         sys.stdout.reconfigure(errors="surrogateescape")
         sys.stdout.write(rendered)
     else:
-        out_path.write_text(rendered, encoding="utf-8", errors="surrogateescape")
-        err_console.print(f"wrote {out_path}", style="green")
+        try:
+            out_path.write_text(rendered, encoding="utf-8", errors="surrogateescape")
+        except OSError as exc:
+            err_console.print(f"cannot write output: {exc}", style="red", markup=False)
+            raise typer.Exit(code=1) from exc
+        err_console.print(f"wrote {out_path}", style="green", markup=False)
 
 
 @app.command(rich_help_panel="Commands")
@@ -1432,7 +1474,7 @@ def man(
     with open_db(SQLITE_PATH) as conn:
         page = _render_manpage(conn, name)
     if page is None:
-        err_console.print(f"no manpage for: {name}", style="red")
+        err_console.print(f"no manpage for: {name}", style="red", markup=False)
         raise typer.Exit(code=1)
     man_bin = shutil.which("man")
     if man_bin is None:
@@ -1471,7 +1513,7 @@ def install_manpages(
     """
     catalog = ensure_catalog()
     write_manpages(catalog, man_dir)
-    err_console.print(f"wrote manpages to {man_dir}/man7", style="green")
+    err_console.print(f"wrote manpages to {man_dir}/man7", style="green", markup=False)
     _integrate_manpath(man_dir)
 
 
@@ -1502,6 +1544,7 @@ def _integrate_manpath(man_dir: Path) -> None:
             f"note: {probe} — if `man <name>` fails, set MANPATH={man_dir}:$MANPATH "
             "or keep using `simdref man <name>`",
             style="yellow",
+            markup=False,
         )
 
 
@@ -2192,6 +2235,7 @@ def _resolve_completion_shell(shell: str | None) -> str:
         err_console.print(
             f"error: unsupported or undetected shell '{shell}'; pass one of {', '.join(_COMPLETION_SHELLS)}",
             style="red",
+            markup=False,
         )
         raise typer.Exit(code=1)
     return shell
@@ -2237,10 +2281,12 @@ def completion_install(
             shell=shell, prog_name=prog_name, complete_var=complete_var
         )
     except Exception as exc:
-        err_console.print(f"error: completion install failed: {exc}", style="red")
+        err_console.print(f"error: completion install failed: {exc}", style="red", markup=False)
         raise typer.Exit(code=1) from exc
     err_console.print(
-        f"installed {shell_detected} completion for {prog_name} at {path}", style="green"
+        f"installed {shell_detected} completion for {prog_name} at {path}",
+        style="green",
+        markup=False,
     )
 
 
@@ -2290,7 +2336,10 @@ def doctor() -> None:
     # SQLite runtime (the required artifact)
     if not file_exists(SQLITE_PATH):
         table.add_row(
-            fail_icon, "sqlite index", "[red]missing[/]", f"{SQLITE_PATH} — run `simdref update`"
+            fail_icon,
+            "sqlite index",
+            "[red]missing[/]",
+            Text(f"{SQLITE_PATH} — run `simdref update`"),
         )
         failures += 1
         console.print(table)
@@ -2314,31 +2363,44 @@ def doctor() -> None:
         )
         warnings += 1
     else:
-        table.add_row(ok_icon, "sqlite index", "[green]current[/]", str(SQLITE_PATH))
+        table.add_row(ok_icon, "sqlite index", "[green]current[/]", Text(str(SQLITE_PATH)))
 
     # Catalog snapshot (optional cache; pruned after install/update)
+    catalog = None
     if CATALOG_PATH.exists():
         try:
             catalog = load_catalog()
-        except (OSError, ValueError, _MsgpackUnpackException) as exc:
+        except _CATALOG_READ_ERRORS as exc:
             table.add_row(
                 warn_icon,
                 "catalog snapshot",
                 "[yellow]unreadable — using database[/]",
-                f"{CATALOG_PATH}: {exc}",
+                Text(f"{CATALOG_PATH}: {exc}"),
             )
             warnings += 1
-            catalog = load_catalog_from_db()
         else:
-            table.add_row(ok_icon, "catalog snapshot", "[green]present[/]", str(CATALOG_PATH))
+            table.add_row(ok_icon, "catalog snapshot", "[green]present[/]", Text(str(CATALOG_PATH)))
     else:
-        catalog = load_catalog_from_db()
         table.add_row(
             ok_icon,
             "catalog snapshot",
             "[dim]pruned[/]",
             f"{CATALOG_PATH.name} removed to save space — rebuildable from database",
         )
+    if catalog is None:
+        try:
+            catalog = load_catalog_from_db()
+        except _CATALOG_READ_ERRORS as exc:
+            table.add_row(
+                fail_icon,
+                "catalog data",
+                "[red]unreadable[/]",
+                Text(f"{SQLITE_PATH.name}: {exc} — run `isa update`"),
+            )
+            failures += 1
+            console.print(table)
+            console.print(f"\n[red]{failures} failed.[/]")
+            raise typer.Exit(1)
 
     # Catalog counts
     n_intr = len(catalog.intrinsics)
@@ -2430,7 +2492,7 @@ def export_command(
     """Export site data (JSON only): the release contract for the web repo."""
     catalog = ensure_catalog()
     export_site_data(catalog, out_dir)
-    console.print(f"exported site data to {out_dir}", style="green")
+    console.print(f"exported site data to {out_dir}", style="green", markup=False)
 
 
 # ---------------------------------------------------------------------------
@@ -2439,16 +2501,24 @@ def export_command(
 
 
 def main() -> int:
-    """CLI entry point. A closed output pipe (``isa ... | head``) gives exit status 1."""
+    """CLI entry point.
+
+    A closed output pipe (``isa ... | head``) and an output that cannot be
+    written give exit status 1.
+    """
     try:
         try:
             return _main()
+        except typer.Exit as exc:  # from a bare query, which runs outside the Typer app
+            return exc.exit_code
         finally:
             sys.stdout.flush()
-    except BrokenPipeError:
-        # The flush at interpreter exit must not hit the closed pipe again.
+    except OSError as exc:
+        # The flush at interpreter exit must not fail again.
         # https://docs.python.org/3/library/signal.html#note-on-sigpipe
         os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+        if not isinstance(exc, BrokenPipeError):
+            err_console.print(f"error: {exc}", style="red", markup=False)
         sys.exit(1)
 
 
@@ -2460,6 +2530,9 @@ def _main() -> int:
         print(__version__)
         return 0
     if _is_completion_invocation():
+        # `add_completion=False` leaves out the --install-completion options
+        # and also the shell classes that answer this call.
+        completion_init()
         app()
         return 0
     if "--fp16" in argv:
