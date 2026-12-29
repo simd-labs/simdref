@@ -32,6 +32,8 @@ FIXTURES_DIR: Path = Path(__file__).resolve().parent / "fixtures"
 
 # A version-stamp mismatch must not trigger a catalog download during tests.
 os.environ.setdefault("SIMDREF_SKIP_AUTOUPDATE", "1")
+# The lock and journal tests open the database without this user setting.
+os.environ.pop("SIMDREF_DB_IMMUTABLE", None)
 
 
 def _iso_now() -> str:
