@@ -1501,6 +1501,50 @@ class LspIntelGasTests(unittest.TestCase):
         self.assertNotIn("Return from subroutine.", [h["label"] for h in server.hints(ASM_URI)])
 
 
+@unittest.skipUnless(CATALOG.is_file(), "needs isa update catalog")
+class LspProtocolTests(unittest.TestCase):
+    def setUp(self):
+        self.server = _Server(CATALOG)
+        self.addCleanup(self.server.stop)
+        self.proc = self.server.proc
+
+    def _send(self, body: bytes) -> None:
+        self.proc.stdin.write(b"Content-Length: %d\r\n\r\n" % len(body) + body)
+
+    def _reply(self, method, params) -> int:
+        _write_msg(self.proc, {"jsonrpc": "2.0", "id": 9, "method": method, "params": params})
+        message = _read_msg(self.proc)
+        self.assertIsNotNone(message, method)
+        self.assertEqual(message["id"], 9)
+        return message.get("error", {}).get("code", 0)
+
+    def test_bad_messages_get_an_error_and_the_server_goes_on(self):
+        self.assertEqual(self._reply("textDocument/hover", {}), -32002)
+        self.server.start()
+        self.assertEqual(self._reply("textDocument/definition", {}), -32601)
+        self.assertEqual(self._reply("textDocument/hover", None), -32602)
+        self.assertEqual(self._reply("textDocument/hover", {}), -32602)
+        for frame, code in ((b"{not json", -32700), (b"[1]", -32600), (b'{"id": 1}', -32600)):
+            self._send(frame)
+            self.assertEqual(_read_msg(self.proc)["error"]["code"], code, frame)
+        self.proc.stdin.write(b"hello\r\n\r\n")
+        self.assertEqual(_read_msg(self.proc)["error"]["code"], -32700)
+        # Notifications stay silent: the next reply belongs to the next request.
+        self.server.notify("foo/bar", {})
+        self.server.notify("textDocument/didChange", {"contentChanges": []})
+        self.server.notify("textDocument/hover", None)
+        self._send(b'{"jsonrpc": "2.0", "id": 3, "result": null}')
+        self.assertEqual(self._reply("shutdown", None), 0)
+        self.assertEqual(self._reply("textDocument/hover", {}), -32600)
+        self.server.notify("exit", None)
+        self.assertEqual(self.proc.wait(timeout=5), 0)
+
+    def test_exit_without_shutdown_returns_1(self):
+        self.server.start()
+        self.server.notify("exit", None)
+        self.assertEqual(self.proc.wait(timeout=5), 1)
+
+
 class AsmLineTests(unittest.TestCase):
     def test_label_plus_instruction_and_comment_commas(self):
         self.assertEqual(

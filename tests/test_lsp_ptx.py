@@ -108,6 +108,7 @@ class _Server:
             cwd=str(_ROOT),
             env=self._env,
         )
+        self.request("initialize", {"capabilities": {}})
 
     def stop(self):
         if self._process is not None:

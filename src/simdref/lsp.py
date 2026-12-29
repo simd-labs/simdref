@@ -56,7 +56,8 @@ def _jsonrpc_write(payload: dict) -> None:
     sys.stdout.buffer.flush()
 
 
-def _jsonrpc_read() -> dict | None:
+def _jsonrpc_read() -> object:
+    """The next message, or None at end of input. A bad frame raises ValueError."""
     headers = {}
     while True:
         line = sys.stdin.buffer.readline()
@@ -64,13 +65,17 @@ def _jsonrpc_read() -> dict | None:
             return None
         if line in (b"\r\n", b"\n"):
             break
-        key, value = line.decode("ascii").split(":", 1)
+        key, _colon, value = line.decode("ascii", "replace").partition(":")
         headers[key.strip().lower()] = value.strip()
     length = int(headers.get("content-length", "0"))
     if length <= 0:
-        return None
-    body = sys.stdin.buffer.read(length)
-    return json.loads(body)
+        raise ValueError("no Content-Length header")
+    return json.loads(sys.stdin.buffer.read(length))
+
+
+def _jsonrpc_error(message_id, code: int, text: str) -> None:
+    error = {"code": code, "message": text}
+    _jsonrpc_write({"jsonrpc": "2.0", "id": message_id, "error": error})
 
 
 def _lsp_text(text: str) -> str:
@@ -1892,6 +1897,184 @@ def _open_catalog() -> sqlite3.Connection | None:
     return open_db(path=path) if sqlite_schema_is_current(path) else None
 
 
+def _handle(
+    message: dict, session: Session, conn: sqlite3.Connection | None, catalog_error: str | None
+) -> None:
+    """Answer one request or notification of an initialized session."""
+    method = message["method"]
+    if method == "initialize":
+        _jsonrpc_write(
+            {
+                "jsonrpc": "2.0",
+                "id": message["id"],
+                "result": {
+                    "capabilities": {
+                        "hoverProvider": True,
+                        "textDocumentSync": 1,
+                        "inlayHintProvider": True,
+                        "completionProvider": {
+                            "resolveProvider": False,
+                            "triggerCharacters": ["_", "."],
+                        },
+                    }
+                },
+            }
+        )
+    elif method == "initialized":
+        if conn is None:
+            _jsonrpc_write(
+                {
+                    "jsonrpc": "2.0",
+                    "method": "window/showMessage",
+                    "params": {
+                        "type": 2,
+                        "message": f"simdref catalog error: {catalog_error}"
+                        if catalog_error
+                        else CATALOG_MISSING,
+                    },
+                }
+            )
+    elif method == "textDocument/didOpen":
+        doc = message["params"]["textDocument"]
+        session.documents[doc["uri"]] = _lsp_text(doc["text"])
+        session.languages[doc["uri"]] = doc.get("languageId", "")
+    elif method == "textDocument/didChange":
+        params = message["params"]
+        text = params["contentChanges"][-1]["text"]
+        session.documents[params["textDocument"]["uri"]] = _lsp_text(text)
+    elif method == "textDocument/didClose":
+        uri = message["params"]["textDocument"]["uri"]
+        session.documents.pop(uri, None)
+        session.languages.pop(uri, None)
+    elif method == "textDocument/hover":
+        params = message["params"]
+        uri = params["textDocument"]["uri"]
+        text = session.documents.get(uri, "")
+        line, character = params["position"]["line"], params["position"]["character"]
+        word = _word_at(text, line, character)
+        # In C/C++ only the asm strings hold instructions; intrinsics hover everywhere.
+        language_id = session.languages.get(uri, "")
+        is_c_doc = _is_c_doc(language_id, uri)
+        ptx_doc = _is_ptx_doc(language_id, uri)
+        cuda_doc = _is_cuda_doc(language_id, uri)
+        allow_instruction = not is_c_doc or (_in_asm_string(text, line, character))
+        operand_count = None
+        operand_text = ""
+        segment = None
+        ptx = ptx_doc
+        if word and allow_instruction:
+            offset = _offset_at(text, line, character)
+            segment = _asm_line_at(text, language_id, uri, offset)
+            if segment:
+                # A .cu/.cuh line resolves as PTX or as the host ISA line
+                # by line, never by document.
+                ptx = ptx_doc or (cuda_doc and _segment_is_ptx(conn, segment))
+                # The C-escape pair "\t" starts a segment in asm("...\n\t...").
+                # Strip the backslash so the mnemonic survives.
+                parsed = _mnemonic_from_asm_line(
+                    segment.lstrip("\\"), _semicolon_is_comment(language_id, uri), ptx=ptx
+                )
+                if parsed:
+                    operand_text = parsed[2]
+                    if parsed[0].casefold() == word.casefold():
+                        operand_count = parsed[1]
+                    elif word.casefold().endswith(parsed[0].casefold()):
+                        # The raw word can swallow a preceding escape character:
+                        # on "\tvmulps" _word_at reads "tvmulps", but the parsed
+                        # segment names the real mnemonic.
+                        word = parsed[0]
+                        operand_count = parsed[1]
+        # Byte identity for the hovered mnemonic's segment, batched over
+        # the whole document. A line holding several asm segments joins
+        # its candidates only when exactly one text matches the segment.
+        identity_key = None
+        intel, identity_intel = _intel_syntax(text, language_id, uri)
+        if conn and operand_count is not None and segment and not ptx:
+            candidates = _asm_candidates(text, language_id, uri)
+            keys = identity_keys(
+                [seg for _line, seg in candidates],
+                identity_intel,
+                conn,
+            )
+            wanted = [
+                key
+                for (cand_line, cand), key in zip(candidates, keys)
+                if cand_line == line and key and cand == segment
+            ]
+            identity_key = wanted[0] if len(wanted) == 1 else None
+        body = (
+            _hover_markdown(
+                conn,
+                word,
+                allow_instruction,
+                operand_count=operand_count,
+                operand_text=operand_text,
+                intel=intel,
+                identity_key=identity_key,
+                arch=PTX_ARCH if ptx else None,
+                cuda=cuda_doc,
+            )
+            if conn and word
+            else None
+        )
+        _jsonrpc_write(
+            {
+                "jsonrpc": "2.0",
+                "id": message["id"],
+                "result": {"contents": {"kind": "markdown", "value": body}} if body else None,
+            }
+        )
+    elif method == "textDocument/completion":
+        params = message["params"]
+        uri = params["textDocument"]["uri"]
+        text = session.documents.get(uri, "")
+        language_id = session.languages.get(uri, "")
+        line, character = params["position"]["line"], params["position"]["character"]
+        prefix = _line_prefix(text, line, character)
+        context = params.get("context") or {}
+        items = (
+            _completion_items(
+                conn,
+                text,
+                language_id,
+                uri,
+                prefix,
+                line,
+                character,
+                context.get("triggerKind"),
+                context.get("triggerCharacter"),
+            )
+            if conn
+            else []
+        )
+        _jsonrpc_write(
+            {
+                "jsonrpc": "2.0",
+                "id": message["id"],
+                "result": {"isIncomplete": False, "items": items},
+            }
+        )
+    elif method == "textDocument/inlayHint":
+        params = message["params"]
+        uri = params["textDocument"]["uri"]
+        rng = params["range"]
+        hints = (
+            _inlay_hints(
+                conn,
+                session.documents.get(uri, ""),
+                session.languages.get(uri, ""),
+                uri,
+                rng["start"]["line"],
+                rng["end"]["line"],
+            )
+            if conn
+            else []
+        )
+        _jsonrpc_write({"jsonrpc": "2.0", "id": message["id"], "result": hints})
+    elif "id" in message:
+        _jsonrpc_error(message["id"], -32601, f"method not found: {method}")
+
+
 def main() -> int:
     catalog_error: str | None = None
     try:
@@ -1901,185 +2084,42 @@ def main() -> int:
         conn = None
         catalog_error = str(exc)
     session = Session(documents={})
+    initialized = shut_down = False
     while True:
-        message = _jsonrpc_read()
+        try:
+            message = _jsonrpc_read()
+        except ValueError as exc:
+            _jsonrpc_error(None, -32700, f"parse error: {exc}")
+            continue
         if message is None:
             return 0
-        method = message.get("method")
-        if method == "initialize":
-            _jsonrpc_write(
-                {
-                    "jsonrpc": "2.0",
-                    "id": message["id"],
-                    "result": {
-                        "capabilities": {
-                            "hoverProvider": True,
-                            "textDocumentSync": 1,
-                            "inlayHintProvider": True,
-                            "completionProvider": {
-                                "resolveProvider": False,
-                                "triggerCharacters": ["_", "."],
-                            },
-                        }
-                    },
-                }
-            )
-        elif method == "initialized":
-            if conn is None:
-                _jsonrpc_write(
-                    {
-                        "jsonrpc": "2.0",
-                        "method": "window/showMessage",
-                        "params": {
-                            "type": 2,
-                            "message": f"simdref catalog error: {catalog_error}"
-                            if catalog_error
-                            else CATALOG_MISSING,
-                        },
-                    }
-                )
-        elif method == "shutdown":
-            _jsonrpc_write({"jsonrpc": "2.0", "id": message["id"], "result": None})
-        elif method == "exit":
-            return 0
-        elif method == "textDocument/didOpen":
-            doc = message["params"]["textDocument"]
-            session.documents[doc["uri"]] = _lsp_text(doc["text"])
-            session.languages[doc["uri"]] = doc.get("languageId", "")
-        elif method == "textDocument/didChange":
-            params = message["params"]
-            text = params["contentChanges"][-1]["text"]
-            session.documents[params["textDocument"]["uri"]] = _lsp_text(text)
-        elif method == "textDocument/didClose":
-            uri = message["params"]["textDocument"]["uri"]
-            session.documents.pop(uri, None)
-            session.languages.pop(uri, None)
-        elif method == "textDocument/hover":
-            params = message["params"]
-            uri = params["textDocument"]["uri"]
-            text = session.documents.get(uri, "")
-            line, character = params["position"]["line"], params["position"]["character"]
-            word = _word_at(text, line, character)
-            # In C/C++ only the asm strings hold instructions; intrinsics hover everywhere.
-            language_id = session.languages.get(uri, "")
-            is_c_doc = _is_c_doc(language_id, uri)
-            ptx_doc = _is_ptx_doc(language_id, uri)
-            cuda_doc = _is_cuda_doc(language_id, uri)
-            allow_instruction = not is_c_doc or (_in_asm_string(text, line, character))
-            operand_count = None
-            operand_text = ""
-            segment = None
-            ptx = ptx_doc
-            if word and allow_instruction:
-                offset = _offset_at(text, line, character)
-                segment = _asm_line_at(text, language_id, uri, offset)
-                if segment:
-                    # A .cu/.cuh line resolves as PTX or as the host ISA line
-                    # by line, never by document.
-                    ptx = ptx_doc or (cuda_doc and _segment_is_ptx(conn, segment))
-                    # The C-escape pair "\t" starts a segment in asm("...\n\t...").
-                    # Strip the backslash so the mnemonic survives.
-                    parsed = _mnemonic_from_asm_line(
-                        segment.lstrip("\\"), _semicolon_is_comment(language_id, uri), ptx=ptx
-                    )
-                    if parsed:
-                        operand_text = parsed[2]
-                        if parsed[0].casefold() == word.casefold():
-                            operand_count = parsed[1]
-                        elif word.casefold().endswith(parsed[0].casefold()):
-                            # The raw word can swallow a preceding escape character:
-                            # on "\tvmulps" _word_at reads "tvmulps", but the parsed
-                            # segment names the real mnemonic.
-                            word = parsed[0]
-                            operand_count = parsed[1]
-            # Byte identity for the hovered mnemonic's segment, batched over
-            # the whole document. A line holding several asm segments joins
-            # its candidates only when exactly one text matches the segment.
-            identity_key = None
-            intel, identity_intel = _intel_syntax(text, language_id, uri)
-            if conn and operand_count is not None and segment and not ptx:
-                candidates = _asm_candidates(text, language_id, uri)
-                keys = identity_keys(
-                    [seg for _line, seg in candidates],
-                    identity_intel,
-                    conn,
-                )
-                wanted = [
-                    key
-                    for (cand_line, cand), key in zip(candidates, keys)
-                    if cand_line == line and key and cand == segment
-                ]
-                identity_key = wanted[0] if len(wanted) == 1 else None
-            body = (
-                _hover_markdown(
-                    conn,
-                    word,
-                    allow_instruction,
-                    operand_count=operand_count,
-                    operand_text=operand_text,
-                    intel=intel,
-                    identity_key=identity_key,
-                    arch=PTX_ARCH if ptx else None,
-                    cuda=cuda_doc,
-                )
-                if conn and word
-                else None
-            )
-            _jsonrpc_write(
-                {
-                    "jsonrpc": "2.0",
-                    "id": message["id"],
-                    "result": {"contents": {"kind": "markdown", "value": body}} if body else None,
-                }
-            )
-        elif method == "textDocument/completion":
-            params = message["params"]
-            uri = params["textDocument"]["uri"]
-            text = session.documents.get(uri, "")
-            language_id = session.languages.get(uri, "")
-            line, character = params["position"]["line"], params["position"]["character"]
-            prefix = _line_prefix(text, line, character)
-            context = params.get("context") or {}
-            items = (
-                _completion_items(
-                    conn,
-                    text,
-                    language_id,
-                    uri,
-                    prefix,
-                    line,
-                    character,
-                    context.get("triggerKind"),
-                    context.get("triggerCharacter"),
-                )
-                if conn
-                else []
-            )
-            _jsonrpc_write(
-                {
-                    "jsonrpc": "2.0",
-                    "id": message["id"],
-                    "result": {"isIncomplete": False, "items": items},
-                }
-            )
-        elif method == "textDocument/inlayHint":
-            params = message["params"]
-            uri = params["textDocument"]["uri"]
-            rng = params["range"]
-            hints = (
-                _inlay_hints(
-                    conn,
-                    session.documents.get(uri, ""),
-                    session.languages.get(uri, ""),
-                    uri,
-                    rng["start"]["line"],
-                    rng["end"]["line"],
-                )
-                if conn
-                else []
-            )
-            _jsonrpc_write({"jsonrpc": "2.0", "id": message["id"], "result": hints})
-    return 0
+        if not isinstance(message, dict) or not isinstance(message.get("method"), str):
+            # A response of the client needs no answer.
+            if not isinstance(message, dict) or not {"result", "error"} & message.keys():
+                _jsonrpc_error(None, -32600, "invalid request")
+            continue
+        method, is_request = message["method"], "id" in message
+        if method == "exit":
+            return 0 if shut_down else 1
+        if shut_down or (not initialized and method != "initialize"):
+            # The specification drops notifications here.
+            if is_request and shut_down:
+                _jsonrpc_error(message["id"], -32600, "request after shutdown")
+            elif is_request:
+                _jsonrpc_error(message["id"], -32002, "server not initialized")
+            continue
+        try:
+            if method == "shutdown":
+                shut_down = True
+                _jsonrpc_write({"jsonrpc": "2.0", "id": message["id"], "result": None})
+            else:
+                _handle(message, session, conn, catalog_error)
+                initialized = initialized or method == "initialize"
+        except Exception as exc:  # one bad message must not end the server
+            print(f"simdref-lsp: {method}: {exc!r}", file=sys.stderr)
+            if is_request:
+                bad_params = isinstance(exc, (KeyError, TypeError, IndexError, AttributeError))
+                _jsonrpc_error(message["id"], -32602 if bad_params else -32603, repr(exc))
 
 
 if __name__ == "__main__":
