@@ -10,7 +10,7 @@ from __future__ import annotations
 LineTuple = tuple[float, float, float, str]
 
 # Private-use characters of the Symbol font: a space and the angle brackets.
-_SYMBOL_FONT = str.maketrans({"\uf020": " ", "\uf0e1": "\u27e8", "\uf0f1": "\u27e9"})
+SYMBOL_FONT = str.maketrans({"\uf020": " ", "\uf0e1": "\u27e8", "\uf0f1": "\u27e9"})
 
 
 def chars_to_lines(chars: list[dict]) -> list[LineTuple]:
@@ -51,7 +51,7 @@ def chars_to_lines(chars: list[dict]) -> list[LineTuple]:
                     parts.append(" ")
             parts.append(c["text"])
             prev_right = c["x0"] + c.get("width", 0)
-        text = "".join(parts).translate(_SYMBOL_FONT).strip()
+        text = "".join(parts).translate(SYMBOL_FONT).strip()
         max_size = max(c["size"] for c in line_chars)
         x0 = min(c["x0"] for c in line_chars)
         if text:

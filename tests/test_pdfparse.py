@@ -106,6 +106,9 @@ def test_symbol_font_characters_are_readable():
         for i, text in enumerate(("=", "\uf020", "\uf0e1", "O", "\uf0f1"))
     ]
     assert chars_to_lines(chars)[0][3] == "= \u27e8O\u27e9"
+    spans = [{"text": c["text"], "size": 9.0, "bbox": (c["x0"], 0.0, 0.0, 9.0)} for c in chars]
+    page = _prepare_page_from_pymupdf_dict({"blocks": [{"type": 0, "lines": [{"spans": spans}]}]})
+    assert page.body_lines[0][3] == "= \u27e8O\u27e9"
 
 
 def test_parse_instruction_title_basic():

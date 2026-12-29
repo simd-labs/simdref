@@ -29,7 +29,12 @@ except ImportError:  # pragma: no cover - exercised in minimal test envs
         return value
 
 
-from simdref.pdfparse.base import LineTuple, chars_to_lines, extract_sections_from_lines
+from simdref.pdfparse.base import (
+    SYMBOL_FONT,
+    LineTuple,
+    chars_to_lines,
+    extract_sections_from_lines,
+)
 from simdref.pdfparse.registry import register_pdf_source
 from simdref.pdfparse.types import PdfDescriptionPayload, PdfEnrichmentResult, PdfSourceSpec
 from simdref.storage import DATA_DIR
@@ -704,7 +709,7 @@ def _build_line_text(spans: list[tuple[float, str]]) -> str:
                 parts.append(" ")
         parts.append(text)
         prev_right = x0 + max(len(text), 1) * 5.0
-    return "".join(parts).strip()
+    return "".join(parts).translate(SYMBOL_FONT).strip()
 
 
 def _mark_exponents(spans: list[dict[str, Any]]) -> list[dict[str, Any]]:
