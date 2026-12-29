@@ -67,6 +67,7 @@ Run `python tools/audit_coverage.py report` for live coverage. Snapshot at `docs
 - License: Apache-2.0.
 - Refresh: continuous.
 - Gaps: none against the vendored snapshot.
+- Corrections: `tools/vendor_riscv_sources.py` replaces the vector text that contradicts the RISC-V ISA manual.
 
 ## PTX
 

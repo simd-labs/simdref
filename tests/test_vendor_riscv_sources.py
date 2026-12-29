@@ -5,6 +5,8 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
+import pytest
+
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT / "tools"))
 
@@ -64,3 +66,141 @@ def test_yaml_fields_are_parsed_not_line_scraped(tmp_path):
     assert parsed["description"] == "Add xs1 to xs2."
     assert parsed["summary"] == "Integer add."
     assert parsed["encoding"] == [["", 32, 0xFE00707F, 0x33]]
+
+
+def _row(tmp_path, mnemonic: str, summary: str, description: str) -> dict:
+    path = tmp_path / f"{mnemonic}.yaml"
+    path.write_text(f"name: {mnemonic}\nlong_name: {summary}\ndescription: {description}\n")
+    return vendor.parse_instruction_file(path, YAML)
+
+
+# mnemonic: the upstream text, words the row must have, words it must not have.
+FALSE_UPSTREAM_TEXT = {
+    "vl2re16.v": (
+        "Load 2 elements with register stride",
+        "with stride in xs2, using vector mask vm",
+        "whole",
+        "xs2|elements",
+    ),
+    "vs8r.v": (
+        "Store 8 elements with register stride",
+        "Stores vs2 with stride in xs2",
+        "whole|vs3",
+        "xs2|vs2",
+    ),
+    "vluxei8.v": (
+        "Load 1 element of 8 bits with index",
+        "8-bit elements with index register vs1",
+        "8-bit indices|SEW-bit elements|vs2",
+        "8-bit elements|vs1",
+    ),
+    "vsoxseg3ei16.v": (
+        "Store 3 elements of 16 bits with index",
+        "16-bit elements with vs1",
+        "16-bit indices|3 SEW-bit fields|vs3|element order",
+        "16-bit elements|vs1",
+    ),
+    "vlseg2e32.v": (
+        "Segmented load",
+        "Loads 2 segments of 32-bit elements",
+        "segments of 2",
+        "2 segments",
+    ),
+    "vssseg2e8.v": ("Strided store", "Stores 2 segments from vector register vs2", "vs3", "vs2"),
+    "vsse8.v": (
+        "Strided store",
+        "Stores elements from vector register vs2 to memory",
+        "vs3",
+        "vs2",
+    ),
+    "vssub.vv": ("Vector subtraction", "Performs subtraction", "saturat|signed", "unsigned"),
+    "vssubu.vx": (
+        "Vector unsigned subtraction",
+        "Performs subtraction",
+        "saturat|unsigned|xs1",
+        "vs1",
+    ),
+    "vsmul.vv": (
+        "Vector signed multiplication",
+        "Performs signed multiplication",
+        "saturat|rounding|fractional",
+        "",
+    ),
+    "vssrl.vx": (
+        "Shift right logical by vector",
+        "Shift amount in vector register vs1",
+        "scaling|vxrm|xs1",
+        "vs1|by vector",
+    ),
+    "vssra.vi": ("Signed shift right", "Shifts right", "scaling|vxrm|immediate", ""),
+    "vnclipu.wv": (
+        "Narrowing clip",
+        "Clip values from vector register vs1",
+        "shift|vs1|unsigned",
+        "clip values",
+    ),
+    "vsetvli": (
+        "Set vector length immediate",
+        "Sets vl based on immediate values",
+        "xs1|vtype",
+        "length immediate|immediate values",
+    ),
+    "vslideup.vi": (
+        "Slide up",
+        "Slides up by 1 position, inserting immediate value",
+        "offset",
+        "by 1|inserting",
+    ),
+    "vslidedown.vx": (
+        "Slide down",
+        "Slides down by 1 position, inserting xs1",
+        "offset|xs1",
+        "by 1|inserting",
+    ),
+    "vzext.vf4": ("Vector zero-extend", "The operation extends SEW to 4×SEW", "SEW/4", "to 4"),
+    "vsub.vx": (
+        "Subtraction",
+        "Subtracts elements of vs2 from scalar xs1",
+        "Subtracts scalar xs1 from",
+        "from scalar",
+    ),
+    "vmv.v.v": (
+        "Vector register move",
+        "Copies vs2 to vd, using vector mask vm",
+        "vs1|no mask",
+        "vs2|vm",
+    ),
+    "vfmv.s.f": (
+        "Vector scalar to floating-point move",
+        "Moves fs1 to all elements of vd",
+        "element 0",
+        "all elements",
+    ),
+    "vwsub.vv": (
+        "Vector widening subtraction",
+        "Subtracts, widens the results",
+        "2*SEW",
+        "widens the results",
+    ),
+    "vmslt.vv": (
+        "Vector mask less than",
+        "Supports vector masking and follows vector tail policy.",
+        "tail-agnostic",
+        "follows vector tail",
+    ),
+}
+
+
+@pytest.mark.parametrize("mnemonic", FALSE_UPSTREAM_TEXT)
+def test_false_upstream_text_is_replaced(tmp_path, mnemonic):
+    summary, description, wanted, unwanted = FALSE_UPSTREAM_TEXT[mnemonic]
+    row = _row(tmp_path, mnemonic, summary, description)
+    text = f"{row['summary']} {row['description']}".casefold()
+    assert all(word.casefold() in text for word in wanted.split("|")), text
+    assert not any(word and word.casefold() in text for word in unwanted.split("|")), text
+
+
+def test_row_with_no_synopsis_gets_no_invented_text(tmp_path):
+    row = _row(tmp_path, "vssrl.vv", "No synopsis available", "No description available.")
+    assert row["summary"] == "No synopsis available."
+    assert row["description"] == "No description available."

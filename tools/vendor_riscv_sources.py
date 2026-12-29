@@ -22,7 +22,7 @@ import yaml
 REPO_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_OUT_DIR = REPO_ROOT / "vendor" / "riscv"
 # Same pinned commit .github/workflows/ci.yml uses; override with RISCV_UDB_COMMIT.
-DEFAULT_UDB_COMMIT = "798d6a54d709a1584e7fa81bd8cc4ec7b7803a42"
+DEFAULT_UDB_COMMIT = "4e8e4b3e1cdafcf9746b208adb23eb54630b5d08"
 RVV_PROJECT_URL = "https://github.com/riscv-non-isa/riscv-rvv-intrinsic-doc"
 UDB_PROJECT_URL = "https://github.com/riscv/riscv-unified-db"
 V_DOC_URL = "https://docs.riscv.org/reference/isa/unpriv/v-st-ext.html"
@@ -212,6 +212,181 @@ def _first_name(value: object) -> str:
     return ""
 
 
+# Vector text that contradicts the "V" chapter of the RISC-V ISA manual is replaced by rule.
+WHOLE_RE = re.compile(r"v([ls])([1248])r(?:e(\d+))?\.v")
+INDEXED_RE = re.compile(r"v([ls])([ou])x(?:seg(\d))?ei(\d+)\.v")
+SEGMENT_RE = re.compile(r"v([ls])(s?)seg(\d)e(\d+)(ff)?\.v")
+# The second source operand, named by the last letter of the mnemonic.
+OPERAND = {"v": "vector register vs1", "x": "scalar register xs1", "i": "the unsigned immediate"}
+FIXED_TEXT = {
+    "vmv.v.v": ("", "Copies vector register group vs1 to vd. The instruction has no mask."),
+    "vmv.v.x": (
+        "",
+        "Copies scalar register xs1 to all body elements of vd. The instruction has no mask.",
+    ),
+    "vfmv.v.f": (
+        "Vector floating-point scalar splat.",
+        "Copies floating-point register fs1 to all body elements of vd. "
+        "The instruction has no mask.",
+    ),
+    "vfmv.s.f": (
+        "Vector floating-point scalar to element 0 move.",
+        "Copies floating-point register fs1 to element 0 of vd. The other elements "
+        "follow the tail policy. The instruction has no mask.",
+    ),
+    "vfmv.f.s": (
+        "",
+        "Copies element 0 of vs2 to floating-point register fd. "
+        "The instruction has no mask and ignores LMUL.",
+    ),
+    "vsetvli": (
+        "Vector set vtype from an immediate and vl from a register.",
+        "Sets vtype from the immediate, which holds SEW, LMUL and the tail and mask "
+        "policies. Sets vl from the application vector length in xs1, and writes vl to "
+        "xd. When xs1 is x0 and xd is not x0, vl becomes VLMAX. When both are x0, vl "
+        "is kept.",
+    ),
+}
+
+
+def _memory_text(mnemonic: str) -> tuple[str, str] | None:
+    """(summary, description) of a whole-register, indexed or segment access.
+
+    An empty summary keeps the upstream one.
+    """
+    if m := WHOLE_RE.fullmatch(mnemonic):
+        op, count, eew = m.groups()
+        load = op == "l"
+        verb, reg = ("load", "vd") if load else ("store", "vs3")
+        hint = f" EEW={eew} is a hint for the next use of the registers." if eew else ""
+        return (
+            f"Vector whole-register {verb} of {count} register{'s' if count != '1' else ''}"
+            + (f", EEW={eew}." if eew else "."),
+            f"{verb.title()}s {count} whole vector register{'s' if count != '1' else ''} "
+            f"{'from memory at address xs1 into' if load else 'to memory at address xs1 from'} "
+            f"{reg}. The transfer does not depend on vl or vtype. The instruction has no mask "
+            f"and no stride.{hint}",
+        )
+    if m := INDEXED_RE.fullmatch(mnemonic):
+        op, order, fields, eew = m.groups()
+        load = op == "l"
+        verb = "load" if load else "store"
+        kind = "ordered" if order == "o" else "unordered"
+        what = f"segments of {fields} SEW-bit fields" if fields else "SEW-bit elements"
+        data = "vd" if load else "vs3"
+        if fields:
+            data = f"{fields} register groups at {data}"
+        move = f"from memory into {data}" if load else f"from {data} to memory"
+        return (
+            f"Vector {kind} indexed {f'segment {verb}, {fields} fields,' if fields else verb} "
+            f"with {eew}-bit indices.",
+            f"{verb.title()}s {what} {move}, using vector mask vm. Each address is xs1 plus the "
+            f"byte offset in the index register group vs2. The indices are {eew} bits wide and the "
+            "data elements are SEW bits wide. "
+            + ("Accesses are in element order." if order == "o" else "Accesses have no order."),
+        )
+    if m := SEGMENT_RE.fullmatch(mnemonic):
+        op, strided, fields, eew, first_fault = m.groups()
+        load = op == "l"
+        stride = " with byte stride xs2" if strided else ""
+        fault = (
+            " Fault-only-first: a fault on segment 0 traps, and a later fault reduces vl."
+            if first_fault
+            else ""
+        )
+        return (
+            "",
+            f"{'Loads' if load else 'Stores'} segments of {fields} {eew}-bit fields "
+            f"{'from' if load else 'to'} memory at address xs1{stride}, "
+            f"{'into' if load else 'from'} {fields} register groups at {'vd' if load else 'vs3'}, "
+            f"using vector mask vm. The field width is {eew} bits for each SEW.{fault}",
+        )
+    return None
+
+
+def _arithmetic_text(mnemonic: str) -> tuple[str, str] | None:
+    """(summary, description) of a fixed-point, shift, slide or extension instruction."""
+    op, _, form = mnemonic.partition(".")
+    operand = OPERAND.get(form[-1:], "")
+    scalar = " with scalar" if form.endswith("x") else ""
+    sign = "unsigned" if op.endswith("u") else "signed"
+    if op in ("vssub", "vssubu"):
+        return (
+            f"Vector saturating {sign} subtract{scalar}.",
+            f"Subtracts {operand} from vs2 with {sign} saturation and writes the results to vd, "
+            "using vector mask vm. A result that overflows becomes the closest representable "
+            "value and sets vxsat.",
+        )
+    if op == "vsmul":
+        return (
+            f"Vector signed saturating and rounding fractional multiply{scalar}.",
+            f"Multiplies vs2 by {operand} as signed values, shifts the 2*SEW-bit product right "
+            "by SEW-1 bits with vxrm rounding, and saturates the result into vd, using vector "
+            "mask vm. Saturation sets vxsat.",
+        )
+    if op in ("vssrl", "vssra"):
+        kind = "logical" if op == "vssrl" else "arithmetic"
+        by = {"v": "vector", "x": "scalar", "i": "immediate"}[form[-1]]
+        return (
+            f"Vector scaling shift right {kind} by {by}.",
+            f"Shifts each element of vs2 right by {operand}, {'zero' if op == 'vssrl' else 'sign'}"
+            "-extending, rounds the shifted-out bits according to vxrm, and writes vd, using "
+            "vector mask vm. Only the low lg2(SEW) bits of the shift amount are used.",
+        )
+    if op in ("vnclip", "vnclipu"):
+        return (
+            "",
+            f"Shifts each 2*SEW-bit element of vs2 right by {operand}, rounds according to vxrm, "
+            f"saturates to {'an' if sign == 'unsigned' else 'a'} {sign} SEW-bit value and writes vd, using vector mask vm. Only the "
+            "low lg2(2*SEW) bits of the shift amount are used. Saturation sets vxsat.",
+        )
+    if op in ("vslideup", "vslidedown"):
+        offset = OPERAND[form[-1]]
+        effect = (
+            "Element i of vs2 goes to element i+offset of vd, and elements below the offset "
+            "do not change."
+            if op == "vslideup"
+            else "Element i of vd gets element i+offset of vs2, or 0 when i+offset is VLMAX or more."
+        )
+        return (
+            "",
+            f"Slides vs2 {op.removeprefix('vslide')} into vd by the offset in {offset}, "
+            f"using vector mask vm. {effect}",
+        )
+    if op in ("vzext", "vsext"):
+        factor = form.removeprefix("vf")
+        return (
+            "",
+            f"{'Zero' if op == 'vzext' else 'Sign'}-extends SEW/{factor}-bit elements of vs2 to "
+            "SEW-bit elements of vd, using vector mask vm.",
+        )
+    return None
+
+
+def correct_vector_text(mnemonic: str, summary: str, description: str) -> tuple[str, str]:
+    """Upstream summary and description, with the statements that are false replaced."""
+    # A row with no synopsis stays as it is: no text is invented for it.
+    if not mnemonic.startswith("v") or summary.startswith("No synopsis"):
+        return summary, description
+    if fixed := FIXED_TEXT.get(mnemonic) or _memory_text(mnemonic) or _arithmetic_text(mnemonic):
+        return fixed[0] or summary, fixed[1]
+    description = " ".join(description.split())
+    if re.fullmatch(r"v(sse\d+|sm)\.v", mnemonic):
+        description = description.replace("register vs2 ", "register vs3 ")
+    if mnemonic == "vsub.vx":
+        description = description.replace(
+            "elements of vs2 from scalar xs1", "scalar xs1 from elements of vs2"
+        )
+    if mnemonic.startswith(("vw", "vfw")):
+        description = description.replace("widens the results", "produces 2*SEW-bit results")
+    if mnemonic.startswith("vms"):
+        description = description.replace(
+            "Supports vector masking and follows vector tail policy.",
+            "Supports vector masking. The mask result is always tail-agnostic.",
+        )
+    return summary, description
+
+
 def parse_instruction_file(path: Path, source_url: str) -> dict[str, object]:
     data = yaml.safe_load(path.read_text()) or {}
     if not isinstance(data, dict):
@@ -227,9 +402,12 @@ def parse_instruction_file(path: Path, source_url: str) -> dict[str, object]:
     long_name = _text(data.get("long_name"))
     extension = normalize_extension(_first_name(data.get("definedBy")) or path.parent.name)
     isa = [extension]
+    summary, description = correct_vector_text(
+        mnemonic, sentence(long_name or description or f"{mnemonic} instruction."), description
+    )
     return {
         "mnemonic": mnemonic,
-        "summary": sentence(long_name or description or f"{mnemonic} instruction."),
+        "summary": summary,
         "description": description,
         "operation": operation,
         "isa": isa,
