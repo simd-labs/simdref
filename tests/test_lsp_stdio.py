@@ -1459,6 +1459,27 @@ class AsmLineAtTests(unittest.TestCase):
         self.assertLess(time.monotonic() - started, 1.0)
 
 
+@unittest.skipUnless(_identity_active(), "needs llvm-mc and a catalog with byte keys")
+class LspIntelGasTests(unittest.TestCase):
+    def test_intel_syntax_s_file_gets_the_encoded_form(self):
+        server = _Server(CATALOG)
+        self.addCleanup(server.stop)
+        server.start()
+        server.open(ASM_URI, "", ".intel_syntax noprefix\n\tadd\trax, 32\n\tret\n")
+        self.assertIn("ADD (R64, I8)", server.hover(ASM_URI, 1, 2)["contents"]["value"])
+        self.assertIn("RET_NEAR", server.hover(ASM_URI, 2, 2)["contents"]["value"])
+        labels = [h["label"] for h in server.hints(ASM_URI)]
+        self.assertNotIn("Return from subroutine.", labels)
+
+    def test_att_x86_file_gets_the_x86_ret(self):
+        server = _Server(CATALOG)
+        self.addCleanup(server.stop)
+        server.start()
+        server.open(ASM_URI, "", "\tpushq\t%rbp\n\tret\n")
+        self.assertIn("RET_NEAR", server.hover(ASM_URI, 1, 2)["contents"]["value"])
+        self.assertNotIn("Return from subroutine.", [h["label"] for h in server.hints(ASM_URI)])
+
+
 class AsmLineTests(unittest.TestCase):
     def test_label_plus_instruction_and_comment_commas(self):
         self.assertEqual(

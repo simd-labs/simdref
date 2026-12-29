@@ -1602,6 +1602,21 @@ def _semicolon_is_comment(language_id: str, uri: str) -> bool:
     return language_id in ("asm", "nasm", "masm") or uri.lower().endswith((".asm", ".nasm"))
 
 
+def _intel_syntax(text: str, language_id: str, uri: str) -> tuple[bool, bool | None]:
+    """(Intel flag of the matcher, intel argument of identity_keys).
+
+    None reads each line in its own syntax, as annotate does.
+    """
+    if _semicolon_is_comment(language_id, uri):
+        return True, True
+    if ".intel_syntax" in text:
+        return True, None
+    # A bare "ret" of an x86 file is x86; a lone "mulw sym" keeps its RISC-V row.
+    # No RISC-V "%hi"-style relocation starts like an x86 register.
+    x86 = any(prefix in text for prefix in ("%r", "%e", "%xmm", "%ymm", "%zmm"))
+    return False, None if x86 else False
+
+
 def _asm_line_at(text: str, language_id: str, uri: str, offset: int) -> str | None:
     """Return the assembler segment that holds the text offset, or None.
 
@@ -1764,6 +1779,7 @@ def _inlay_hints(conn, text: str, language_id: str, uri: str, start: int, end: i
     db_path = conn.execute("PRAGMA database_list").fetchone()[2]
     source_lines = text.split("\n")
     semicolon_is_comment = _semicolon_is_comment(language_id, uri)
+    intel, identity_intel = _intel_syntax(text, language_id, uri)
     ptx_doc = _is_ptx_doc(language_id, uri)
     cuda_doc = _is_cuda_doc(language_id, uri)
     candidates = _asm_candidates(text, language_id, uri)
@@ -1774,7 +1790,7 @@ def _inlay_hints(conn, text: str, language_id: str, uri: str, start: int, end: i
     host_keys = iter(
         identity_keys(
             [segment for (_line, segment), flag in zip(candidates, flags) if not flag],
-            semicolon_is_comment,
+            identity_intel,
             conn,
         )
     )
@@ -1802,9 +1818,7 @@ def _inlay_hints(conn, text: str, language_id: str, uri: str, start: int, end: i
         else:
             parsed = _mnemonic_from_asm_line(segment, semicolon_is_comment, ptx=ptx)
             label = labels[segment] = (
-                _hint_label(
-                    db_path, *parsed, intel=semicolon_is_comment, arch=PTX_ARCH if ptx else None
-                )
+                _hint_label(db_path, *parsed, intel=intel, arch=PTX_ARCH if ptx else None)
                 if parsed
                 else None
             )
@@ -1951,11 +1965,12 @@ def main() -> int:
             # the whole document. A line holding several asm segments joins
             # its candidates only when exactly one text matches the segment.
             identity_key = None
+            intel, identity_intel = _intel_syntax(text, language_id, uri)
             if conn and operand_count is not None and segment and not ptx:
                 candidates = _asm_candidates(text, language_id, uri)
                 keys = identity_keys(
                     [seg for _line, seg in candidates],
-                    _semicolon_is_comment(language_id, uri),
+                    identity_intel,
                     conn,
                 )
                 wanted = [
@@ -1971,7 +1986,7 @@ def main() -> int:
                     allow_instruction,
                     operand_count=operand_count,
                     operand_text=operand_text,
-                    intel=_semicolon_is_comment(language_id, uri),
+                    intel=intel,
                     identity_key=identity_key,
                     arch=PTX_ARCH if ptx else None,
                     cuda=cuda_doc,
