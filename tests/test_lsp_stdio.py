@@ -11,6 +11,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from simdref import lsp
 from simdref.lsp import _mnemonic_from_asm_line
@@ -1124,6 +1125,26 @@ class LspCCompletionTests(unittest.TestCase):
         items = self.server.completion(C_COMPLETION_URI, 3, self._col(3, "vaddps", 2))
         self.assertEqual(self._kinds(items), {14})
         self.assertEqual(self._labels(items), ["VADDPS (XMM, XMM, XMM)"])
+
+    def test_completion_inserts_the_mnemonic_in_the_typed_case(self):
+        for typed, inserted in (("vadd", "vaddps"), ("Vadd", "vaddps"), ("VADD", "VADDPS")):
+            with self.subTest(typed=typed):
+                uri = f"file:///tmp/simdref_lsp_case_{typed}.s"
+                self.server.open(uri, "", typed)
+                items = self.server.completion(uri, 0, len(typed))
+                texts = [item["insertText"] for item in items if item["kind"] == 14]
+                self.assertEqual(texts, [inserted])
+
+    def test_completion_keeps_the_architecture_of_the_file_type(self):
+        conn = open_db(path=_c_completion_catalog())
+        self.addCleanup(conn.close)
+        for arch, found in (("x86", True), ("arm", False)):
+            items = lsp._completion_candidates(conn, "vadd", kinds=lsp._MNEMONIC_KINDS, arch=arch)
+            self.assertEqual(bool(items), found, arch)
+        for uri, arch in (("file:///a.ptx", "ptx"), ("file:///a.asm", "x86")):
+            with mock.patch("simdref.lsp._completion_candidates") as candidates:
+                lsp._completion_items(conn, "vadd", "", uri, "vadd", 0, 4)
+            self.assertEqual(candidates.call_args.kwargs["arch"], arch)
 
     def test_template_string_piece_on_later_line_gives_mnemonics_only(self):
         items = self.server.completion(C_COMPLETION_URI, 4, self._col(4, "vmulps", 2))

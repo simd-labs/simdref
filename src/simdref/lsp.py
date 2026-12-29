@@ -1404,6 +1404,16 @@ _INTRINSIC_KINDS = frozenset({3})
 _MNEMONIC_KINDS = frozenset({14})
 
 
+@dataclass
+class _ArchFilter:
+    """The FilterSpec hook of the candidate search, for one architecture."""
+
+    arch: str
+
+    def sql_predicate(self, table: str, **_) -> tuple[str, list[str]]:
+        return f"{table}.architecture = ?", [self.arch]
+
+
 def _completion_candidates(
     conn,
     prefix: str,
@@ -1411,8 +1421,12 @@ def _completion_candidates(
     kinds: frozenset[int] | None = None,
     ptx: bool = False,
     cuda: bool = False,
+    arch: str | None = None,
 ) -> list[dict]:
     """Completion items for a word prefix, deduped by (kind, label).
+
+    An instruction item inserts its mnemonic, upper case only for an upper-case
+    prefix. arch keeps only the instructions of one catalog architecture.
 
     kinds restricts the emitted item kinds (3 intrinsic, 14 instruction);
     None keeps every kind, the pre-0.0.16 pool. ptx widens a dotted prefix
@@ -1426,9 +1440,19 @@ def _completion_candidates(
     if not cuda:
         # CUDA device intrinsics surface only in CUDA documents.
         intrinsics = [item for item in intrinsics if item.architecture != "cuda"]
+    if arch:
+        intrinsics = [item for item in intrinsics if item.architecture == arch]
     instructions = search_instruction_candidates_from_db(
-        conn, prefix or "_mm", limit=candidate_limit
+        conn,
+        prefix or "_mm",
+        limit=candidate_limit,
+        filter_spec=_ArchFilter(arch) if arch else None,
     )
+    # A PTX row's mnemonic lacks the dotted modifiers: the key spells the op.
+    mnemonics = {
+        item.db_key: item.key.split()[0] if item.architecture == "ptx" else item.mnemonic
+        for item in instructions
+    }
     if kinds == _MNEMONIC_KINDS:
         intrinsics = []
     elif kinds == _INTRINSIC_KINDS:
@@ -1448,8 +1472,13 @@ def _completion_candidates(
         if key in emitted:
             continue
         emitted.add(key)
-        kind = 3 if result.kind == "intrinsic" else 14
-        items.append({"label": label, "kind": kind, "detail": result.subtitle, "insertText": label})
+        kind, insert = 3, label
+        if result.kind != "intrinsic":
+            insert = mnemonics[result.key]
+            kind, insert = 14, insert.upper() if prefix.isupper() else insert.lower()
+        items.append(
+            {"label": label, "kind": kind, "detail": result.subtitle, "insertText": insert}
+        )
         if len(items) >= limit:
             return items
     return items
@@ -1559,11 +1588,13 @@ def _completion_items(
             if len(before) < cut:
                 return []
             before = before[cut:]
-        if not _at_mnemonic(before, _semicolon_is_comment(language_id, uri), is_ptx):
+        semicolon_is_comment = _semicolon_is_comment(language_id, uri)
+        if not _at_mnemonic(before, semicolon_is_comment, is_ptx):
             return []
-        return _completion_candidates(
-            conn, prefix, kinds=_MNEMONIC_KINDS if is_ptx else None, ptx=ptx, cuda=cuda
-        )
+        # The file types that name an architecture: .ptx, and .asm (x86).
+        arch = "ptx" if is_ptx else "x86" if semicolon_is_comment else None
+        kinds = _MNEMONIC_KINDS if is_ptx else None
+        return _completion_candidates(conn, prefix, kinds=kinds, ptx=ptx, cuda=cuda, arch=arch)
     offset = _offset_at(text, line, character)
     zone = asmline.c_asm_zone_at(text, offset)
     if zone in ("operands", "comment", "string"):
