@@ -37,6 +37,7 @@ try:
     from textual.message import Message
     from textual.binding import Binding
     from textual.containers import Horizontal, Vertical, VerticalScroll
+    from textual.content import Content
     from textual.screen import ModalScreen
     from textual.widgets import (
         Button,
@@ -84,6 +85,7 @@ except ImportError:  # pragma: no cover - allows non-TUI test environments
     ComposeResult = object
     Message = _TextualStub
     Binding = _TextualStub
+    Content = _TextualStub
     Horizontal = _TextualStub
     Vertical = _TextualStub
     VerticalScroll = _TextualStub
@@ -121,6 +123,7 @@ from simdref.display import (
     FAMILY_SUB_ORDER,
     ISA_FAMILY_ORDER,
     PRESET_ONLY_FAMILIES,
+    add_literal_row,
     category_display_text,
     display_architecture,
     display_isa,
@@ -651,7 +654,7 @@ class _ToggleChip(Static):
             self.toggle = toggle
 
     def __init__(self, label: str, enabled: bool = False) -> None:
-        super().__init__(label)
+        super().__init__(label, markup=False)
         self.label_text = label
         self.enabled = enabled
         self.add_class("enabled" if enabled else "disabled")
@@ -758,7 +761,7 @@ class RelatedList(OptionList):
             self.entry_key = entry_key
 
     def __init__(self, entries: list[tuple[str, str, str]]) -> None:
-        super().__init__(*[label for _kind, _key, label in entries])
+        super().__init__(*[Content(label) for _kind, _key, label in entries])
         self.entries = entries
 
     @on(OptionList.OptionSelected)
@@ -847,11 +850,11 @@ class ResultItem(ListItem):
         self.result = result
         title_color = "cyan" if result.kind == "intrinsic" else "magenta"
         subtitle = (result.subtitle or "").split("\n")[0]
-        head = f"[dim]{index:>2}[/] [{title_color} bold]{result.title}[/]"
+        head = [(f"{index:>2}", "dim"), " ", (result.title, f"{title_color} bold")]
         if subtitle:
-            head = f"{head}  [dim italic]{subtitle}[/]"
-        head = f"{head}    [dim]{result.kind}[/]"
-        super().__init__(Static(head, markup=True))
+            head += ["  ", (subtitle, "dim italic")]
+        head += ["    ", (result.kind, "dim")]
+        super().__init__(Static(Content.assemble(*head)))
 
 
 class ExampleItem(ListItem):
@@ -1351,15 +1354,19 @@ class SimdrefApp(App):
                     yield VerticalScroll(
                         _AnnOutput("", id="ann-output", markup=False), id="ann-output-wrap"
                     )
-        yield Label("", id="status-label")
-        yield Label("", id="ann-status")
+        # markup=False: these lines carry the query and error messages.
+        yield Label("", id="status-label", markup=False)
+        yield Label("", id="ann-status", markup=False)
         yield Footer()
 
     def on_mount(self) -> None:
         if not sqlite_schema_is_current():
             self._needs_update = True
             self.query_one("#status-label", Label).update(
-                f"  Database not found or outdated. Press [bold]y[/] to update, [bold]n[/] to quit."
+                Content.from_markup(
+                    "  Database not found or outdated. "
+                    "Press [bold]y[/] to update, [bold]n[/] to quit."
+                )
             )
             return
         self._needs_update = False
@@ -1437,7 +1444,7 @@ class SimdrefApp(App):
         assert self._conn is not None
         names = sorted({c.category for c in load_categories_from_db(self._conn) if c.category})
         self.query_one("#cat-select", Select).set_options(
-            [("all", ""), *[(name, name) for name in names]]
+            [("all", ""), *[(Content(name), name) for name in names]]
         )
 
     def _refresh_sm_chip(self) -> None:
@@ -2013,7 +2020,7 @@ class SimdrefApp(App):
 
         Returned entries are one of:
             ("static", renderable)
-            ("static_markup", text)
+            ("static_markup", Text)
             ("collapsible", renderable, title, collapsed)
             ("related", title, [(kind, key, label), ...])
         Rich renderables (Panel/Table/Syntax) are immutable once built, so
@@ -2043,15 +2050,18 @@ class SimdrefApp(App):
         for section in payload:
             tag = section[0]
             if tag == "static":
-                container.mount(Static(section[1]))
+                container.mount(Static(section[1], markup=False))
             elif tag == "static_markup":
-                container.mount(Static(section[1], markup=True))
+                container.mount(Static(section[1]))
             elif tag == "collapsible":
                 _, renderable, title, collapsed = section
-                container.mount(Collapsible(Static(renderable), title=title, collapsed=collapsed))
+                body = Static(renderable, markup=False)
+                container.mount(Collapsible(body, title=Content(title), collapsed=collapsed))
             elif tag == "related":
                 _, title, entries = section
-                container.mount(Collapsible(RelatedList(entries), title=title, collapsed=False))
+                container.mount(
+                    Collapsible(RelatedList(entries), title=Content(title), collapsed=False)
+                )
 
     def _show_detail(self, result: SearchResult) -> None:
         """Render the detail pane for a search result.
@@ -2155,17 +2165,17 @@ class SimdrefApp(App):
         payload: list[tuple] = []
         sources = record_doc_sources(intrinsic)
         meta = Table(show_header=False, box=None)
-        meta.add_row("signature", intrinsic.signature or "-")
-        meta.add_row("header", intrinsic.header or "-")
-        meta.add_row("isa", ", ".join(intrinsic.isa) or "-")
-        meta.add_row("category", category_display_text(intrinsic))
+        add_literal_row(meta, "signature", intrinsic.signature or "-")
+        add_literal_row(meta, "header", intrinsic.header or "-")
+        add_literal_row(meta, "isa", ", ".join(intrinsic.isa) or "-")
+        add_literal_row(meta, "category", category_display_text(intrinsic))
         for key in ("masking", "policy", "tail_policy", "mask_policy"):
             if intrinsic.metadata.get(key):
-                meta.add_row(key, intrinsic.metadata[key])
+                add_literal_row(meta, key, intrinsic.metadata[key])
         if intrinsic.description:
-            meta.add_row("description", intrinsic.description)
+            add_literal_row(meta, "description", intrinsic.description)
         if intrinsic.notes:
-            meta.add_row("notes", "; ".join(intrinsic.notes))
+            add_literal_row(meta, "notes", "; ".join(intrinsic.notes))
         linked = self._find_linked_instruction(intrinsic, conn=conn)
         if linked:
             for key, value in instruction_metadata_rows(linked):
@@ -2174,7 +2184,7 @@ class SimdrefApp(App):
                 if key == "category":
                     # The web labels the linked instruction's category Instr Cat.
                     key = "Instr Cat"
-                meta.add_row(key, value)
+                add_literal_row(meta, key, value)
         # The detail metadata rows the web shows for an ACLE intrinsic.
         for label, field in (
             ("Supported", "supported_architectures"),
@@ -2182,12 +2192,12 @@ class SimdrefApp(App):
             ("Arg Prep", "argument_preparation"),
         ):
             if intrinsic.metadata.get(field):
-                meta.add_row(label, intrinsic.metadata[field])
+                add_literal_row(meta, label, intrinsic.metadata[field])
         # Header source links: one per distinct URL (design D).
         for label, url in doc_source_links(sources):
-            meta.add_row(label, url)
+            add_literal_row(meta, label, url)
         payload.append(
-            ("static", Panel(meta, title=f"intrinsic: {intrinsic.name}", border_style="cyan"))
+            ("static", Panel(meta, title=Text(f"intrinsic: {intrinsic.name}"), border_style="cyan"))
         )
         entries = self._related_instruction_entries(intrinsic, conn or self._conn)
         if entries:
@@ -2250,20 +2260,20 @@ class SimdrefApp(App):
         payload: list[tuple] = []
         sources = record_doc_sources(item)
         meta = Table(show_header=False, box=None)
-        meta.add_row("mnemonic", item.mnemonic)
-        meta.add_row("form", display_instruction_form(item.form))
-        meta.add_row("isa", display_isa(item.isa))
-        meta.add_row("summary", item.summary or "-")
+        add_literal_row(meta, "mnemonic", item.mnemonic)
+        add_literal_row(meta, "form", display_instruction_form(item.form))
+        add_literal_row(meta, "isa", display_isa(item.isa))
+        add_literal_row(meta, "summary", item.summary or "-")
         for key, value in metadata_and_link_rows(item, sources):
             if key in {"isa", "summary"}:
                 continue
-            meta.add_row(key, value)
+            add_literal_row(meta, key, value)
         payload.append(
             (
                 "static",
                 Panel(
                     meta,
-                    title=f"instruction: {display_instruction_title(item)}",
+                    title=Text(f"instruction: {display_instruction_title(item)}"),
                     border_style="magenta",
                 ),
             )
@@ -2293,7 +2303,8 @@ class SimdrefApp(App):
         table.add_column("flags")
         for operand in item.operand_details:
             rw = "".join(flag for flag in ("r", "w") if operand.get(flag) == "1")
-            table.add_row(
+            add_literal_row(
+                table,
                 operand.get("idx", "-"),
                 rw or "-",
                 operand.get("type", "-"),
@@ -2338,11 +2349,11 @@ class SimdrefApp(App):
                 for col in columns:
                     val = row.get(col, "-")
                     cells.append(display_uarch(str(val)) if col == "uarch" else str(val))
-                table.add_row(*cells)
+                add_literal_row(table, *cells)
             panel = Panel(table, title=perf_panel_title(kind), border_style=border)
             payload.append(("collapsible", panel, perf_panel_title(kind), False))
             for line in provenance_lines(group):
-                payload.append(("static_markup", f"  [dim]{line}[/]"))
+                payload.append(("static_markup", Text(f"  {line}", style="dim")))
         self._append_latency_pair_sections(payload, item)
 
     def _append_latency_pair_sections(self, payload: list[tuple], item: InstructionRecord) -> None:
@@ -2361,7 +2372,7 @@ class SimdrefApp(App):
             for col in ("uarch", "latency_pairs"):
                 table.add_column(label_map[col], no_wrap=(col == "uarch"))
             for row in sorted(group, key=lambda r: uarch_sort_key(r.get("uarch", ""))):
-                table.add_row(display_uarch(str(row["uarch"])), row["latency_pairs"])
+                add_literal_row(table, display_uarch(str(row["uarch"])), row["latency_pairs"])
             panel = Panel(table, title=title, border_style=border)
             payload.append(("collapsible", panel, title, False))
 

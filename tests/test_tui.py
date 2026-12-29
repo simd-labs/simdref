@@ -423,3 +423,81 @@ class TuiWebParityTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+@unittest.skipUnless(HAS_TEXTUAL, "textual required")
+class TuiLiteralTextTests(unittest.TestCase):
+    """Query and catalog text show as written: "[tu]" and "[/]" are not tags."""
+
+    def test_query_and_catalog_text_are_not_markup(self):
+        from textual.app import App
+        from textual.containers import VerticalScroll
+        from textual.widgets import Label
+
+        from simdref.search import SearchResult
+        from simdref.tui import RelatedList, ResultItem, SimdrefApp
+
+        text = "vaadd.vv [tu] Z1.4S[#0] [/x]"
+        payload: list[tuple] = [
+            ("static", text),
+            ("collapsible", text, text, False),
+            ("related", "Related [mu]", [("instruction", "k", text)]),
+        ]
+
+        class Host(App):
+            def compose(self):
+                result = SearchResult(
+                    kind="instruction", key="k", title=text, subtitle=text, score=0.0
+                )
+                yield ResultItem(result, 1)
+                yield VerticalScroll()
+
+        async def scenario():
+            host = Host()
+            async with host.run_test(size=(120, 40)) as pilot:
+                box = host.query_one(VerticalScroll)
+                SimdrefApp._mount_payload(SimdrefApp(), box, payload)
+                await pilot.pause()
+                shown = [str(w.render()) for w in host.query("ResultItem Static")]
+                self.assertEqual(shown[0].count(text), 2, shown)
+                bodies = [w for w in box.query("Static") if str(w.content) == text]
+                self.assertEqual([str(w.render()) for w in bodies], [text, text])
+                titles = [str(w.render()) for w in box.query("CollapsibleTitle")]
+                self.assertIn(text, titles[0])
+                self.assertIn("Related [mu]", titles[1])
+                self.assertEqual(
+                    str(box.query_one(RelatedList).get_option_at_index(0).prompt), text
+                )
+
+            # The status lines carry the query and error messages.
+            app = SimdrefApp(initial_view="annotate")
+            app.on_mount = lambda: None
+            async with app.run_test() as pilot:
+                for widget_id in ("#status-label", "#ann-status"):
+                    label = app.query_one(widget_id, Label)
+                    label.update(text)
+                    await pilot.pause()
+                    self.assertEqual(str(label.render()), text)
+
+        asyncio.run(scenario())
+
+    def test_payload_tables_keep_bracketed_text(self):
+        from rich.console import Console
+
+        from simdref.models import InstructionRecord
+        from simdref.tui import SimdrefApp
+
+        record = InstructionRecord(
+            mnemonic="vaadd.vv [tu]",
+            form="vaadd.vv [tu]",
+            summary="adds [mu] [/x]",
+            operand_details=[{"idx": "0", "name": "Z[#0]"}],
+        )
+        payload = SimdrefApp(initial_view="annotate")._build_instruction_payload(record)
+        console = Console(record=True, width=200)
+        for entry in payload:
+            if entry[0] == "static":
+                console.print(entry[1])
+        text = console.export_text()
+        for part in ("instruction: vaadd.vv [tu]", "adds [mu] [/x]", "Z[#0]"):
+            self.assertIn(part, text)
