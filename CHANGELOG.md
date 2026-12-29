@@ -17,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Arm system instructions show no latency on `apple-m1` and `apple-m2` where LLVM has none. Before, they showed 4294967295 cycles.
 - An Arm intrinsic links only to the forms that match its operands: `vld1q_f32` shows one `LD1` form, not 24. 468 intrinsics of SME, SVE 2 and FP8 show no timing now, because no core of the catalog has a timing for their form. Before, they showed the timing of another form.
 - `vmull_high_s8` and 208 other Arm intrinsics, and 1636 RVV intrinsics such as `__riscv_vneg_v_i32m1`, link to their instruction.
+- `__riscv_vcpop_m_b1` and 56 other unmasked RVV intrinsics link to the unmasked instruction. Before, they linked to a masked form such as `vcpop.m [masked]`.
 - `vmla_f32` and 19 other Arm intrinsics do not show pseudocode as an instruction.
 - The summaries and descriptions of RISC-V vector instructions agree with the ISA manual.
 - PTX and RISC-V descriptions show `<` and `>`, not HTML entities. The SM3 instructions have a summary.
@@ -39,7 +40,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - LSP: completion inserts the mnemonic, not the catalog key, and offers only PTX in `.ptx` files and x86 in `.asm` files.
 - LSP: a bad or out-of-order message gets a JSON-RPC error and does not end the server.
 - The Arm and RISC-V filters keep the base instructions. Before, the `arm64` preset of the TUI showed no Arm instruction, and `--isa RISC-V` did not find `add`.
-- `isa llm query` and `batch` apply `--isa`, `--preset` and `--source-kind` to the full catalog. Before, they filtered the first 8 results, and most filtered searches found nothing. `--arch` applies before `--source-kind`.
+- `isa llm query` and `batch` apply `--isa`, `--preset` and `--source-kind` to the full catalog. Before, they filtered the first 8 results, so `isa llm query gather --isa RISC-V` found nothing. `--arch` applies before `--source-kind`.
 - `isa llm` gives a usage error for an unknown `--isa` or `--source-kind`, and for an empty query.
 - `isa llm query` with the key of a form gives that form. Before, `JP (Rel32)` gave `JP (Rel8)`.
 - `_mm256_dpbusd_epi32` and 374 other intrinsics with more than one catalog row show the ISA of each row.

@@ -149,7 +149,7 @@ Dev commands
 | Arm ACLE (NEON, SVE)    | Intrinsic signatures and descriptions                | 13,493 intrinsics   |
 | Arm AARCHMRS (A64)      | Instruction forms and operand tables                 | 4,657 instructions  |
 | riscv-rvv-intrinsic-doc | RVV intrinsics with deterministic instruction refs   | 77,285 intrinsics   |
-| RISC-V unified-db       | Instruction forms, ISA tags, description, operation  | 3,666 instructions  |
+| RISC-V unified-db       | Instruction forms, ISA tags, description, operation  | 3,713 instructions  |
 | NVIDIA PTX ISA          | Instruction ops, syntax, qualifiers, versions, sm_XX | 532 instructions    |
 | CUDA intrinsics         | Device intrinsics from clang CUDA headers            | 627 intrinsics      |
 | Intel Guide perf tables | Per-core latency and throughput                      | 9,134 rows          |
