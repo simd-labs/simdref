@@ -38,6 +38,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - LSP: a form feed or U+2028 does not shift the hovered line, and hover near the end of a long file does not take seconds.
 - LSP: completion inserts the mnemonic, not the catalog key, and offers only PTX in `.ptx` files and x86 in `.asm` files.
 - LSP: a bad or out-of-order message gets a JSON-RPC error and does not end the server.
+- The Arm and RISC-V filters keep the base instructions. Before, the `arm64` preset of the TUI showed no Arm instruction, and `--isa RISC-V` did not find `add`.
+- `isa llm query` and `batch` apply `--isa`, `--preset` and `--source-kind` to the full catalog. Before, they filtered the first 8 results, and most filtered searches found nothing. `--arch` applies before `--source-kind`.
+- `isa llm` gives a usage error for an unknown `--isa` or `--source-kind`, and for an empty query.
+- `isa llm query` with the key of a form gives that form. Before, `JP (Rel32)` gave `JP (Rel8)`.
+- `_mm256_dpbusd_epi32` and 374 other intrinsics with more than one catalog row show the ISA of each row.
+- TUI: a result that contains the query as a whole word ranks first.
+- Shell completion works in `bash`, `zsh` and `fish`.
+- `isa man` shows the lines that start with a period or an apostrophe. `isa install-manpages` gives the short name of a mnemonic to the form that `isa man` shows.
+- A damaged catalog gives one message that says to run `isa update`. A damaged `catalog.msgpack` does no harm when the database is good.
+- `annotate` refuses to write on its input file. An output that cannot be written gives one message.
+- A search with 1000 repeated words takes 0.4 s, not 13 s.
+- The messages of the first catalog download go to stderr, not into the JSON output.
+- `install.sh` installs `isa` in addition to `simdref`.
 
 ## [0.0.22], 2026-12-29
 
