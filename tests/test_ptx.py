@@ -278,10 +278,9 @@ def test_summary_points_to_the_notes_when_they_hold_more_values(records):
     assert "see the notes" not in floss.summary
 
 
-def test_nested_sections_stay_out_of_the_parent_description():
+def test_nested_section_owns_its_syntax():
     # A family overview section holds its lead-in prose and its syntax
-    # block in a nested instruction section. The parent's description
-    # keeps its own text only.
+    # block in a nested instruction section.
     fragment = (
         '<section id="family-instructions-grok">'
         "<h2>Family Instructions: grok</h2>"
@@ -299,31 +298,29 @@ def test_nested_sections_stay_out_of_the_parent_description():
         "</section>"
     )
     rows = derive_rows(fragment)
-    parent = next(r for r in rows if r["url"].endswith("#family-instructions-grok"))
-    assert "grok" not in parent["description"]
-    assert parent["brief"] == "Overview of the grok family."
-    assert "Initializes" not in parent["brief"]
-    assert parent["description"]["Syntax"] == "grok.init.b64 [a], count;"
+    assert [row["mnemonic"] for row in rows] == ["grok.init.b64", "grok.try.b64"]
+    assert {row["url"] for row in rows} == {PTX + "#family-instructions-grok-init"}
+    assert "Overview" not in str(rows)
 
 
 def test_merged_brief_prefers_the_name_line_over_the_lead():
-    # A family section's lead-in steals the first nested section's syntax
-    # rows; when the rows merge, the name line's brief leads the summary.
+    # Two sections with one Syntax line merge. The name line's brief leads
+    # the summary, not the lead-in of the first section.
+    syntax = (
+        '<p class="rubric">Syntax</p>'
+        '<div class="highlight-text notranslate"><div class="highlight"><pre>'
+        "<span></span>grok.init.b64 [a], count;\n</pre></div></div>"
+    )
     fragment = (
         '<section id="family-instructions-grok">'
         "<h2>Family Instructions: grok</h2>"
-        "<p>Overview of the grok family.</p>"
+        "<p>Overview of the grok family.</p>" + syntax + "</section>"
         '<section id="family-instructions-grok-init">'
         "<h3>Family Instructions: grok.init</h3>"
         '<p class="rubric"><code class="docutils literal notranslate">'
         '<span class="pre">grok.init</span></code></p>'
-        "<p>Initializes a grok object.</p>"
-        '<p class="rubric">Syntax</p>'
-        '<div class="highlight-text notranslate"><div class="highlight"><pre>'
-        "<span></span>grok.init.b64 [a], count;\n</pre></div></div>"
-        '<p class="rubric">Description</p>'
+        "<p>Initializes a grok object.</p>" + syntax + '<p class="rubric">Description</p>'
         "<p>Creates the grok state.</p>"
-        "</section>"
         "</section>"
     )
     rows = derive_rows(fragment)

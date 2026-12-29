@@ -39,8 +39,8 @@ from simdref.ptx import (
     _leading_token,
     _next_section,
     _parse_syntax,
+    _section_rows,
     _syntax_blocks,
-    derive_rows,
 )
 from simdref.riscv import _NO_SYNOPSIS
 from simdref.ingest_sources import (
@@ -898,10 +898,6 @@ def validate_riscv_semantics_and_coverage() -> tuple[int, int]:
 def validate_ptx_instruction_names() -> tuple[int, int]:
     """Each name in the heading of a PTX instruction section has a row there."""
     text, _version = fetch_ptx_isa_data()
-    rows: dict[str, list[list[str]]] = {}
-    for row in derive_rows(text):
-        for url in row["urls"]:
-            rows.setdefault(url.rpartition("#")[2], []).append(row["mnemonic"].split("."))
     checked = 0
     failures = 0
     pos = 0
@@ -914,15 +910,13 @@ def validate_ptx_instruction_names() -> tuple[int, int]:
             continue
         heading = _heading(body)
         parts = _heading_parts(heading)
-        if parts is None and (
-            "<section" in body[1:]  # An overview: its sub-sections have the names.
-            or not any(_leading_token(line) for line, _ in _parse_syntax(syntax[0]))
-        ):
+        if parts is None and not any(_leading_token(line) for line, _ in _parse_syntax(syntax[0])):
             continue
+        rows = [row["mnemonic"].split(".") for row in _section_rows(body, section_id)]
         for name in parts[1] if parts else [heading]:
             checked += 1
             # "match.sync" stands for match.any.sync and match.all.sync.
-            if not any(set(name.split(".")) <= set(row) for row in rows.get(section_id, [])):
+            if not any(set(name.split(".")) <= set(row) for row in rows):
                 failures += 1
                 print(f"FAIL ptx: no row for {name} ({section_id})\n{syntax[0]}")
     print(f"validated PTX instruction names: checked={checked} failures={failures}")

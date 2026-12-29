@@ -154,7 +154,8 @@ def _syntax_blocks(body: str) -> list[str]:
     boundary.
     """
     mark = body.find(_RUBRIC_SYNTAX)
-    if mark < 0:
+    # The Syntax of a nested section belongs to that section.
+    if mark < 0 or 0 <= body.find("<section", 1) < mark:
         return []
     texts: list[str] = []
     pos = mark + len(_RUBRIC_SYNTAX)
