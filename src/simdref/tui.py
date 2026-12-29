@@ -1403,6 +1403,12 @@ class SimdrefApp(App):
     def on_resize(self) -> None:
         # Reflow sub-ISA chips only when width actually changes
         container = self.query_one("#sub-isa-container", VerticalScroll)
+        # Under 24 rows the chips give their rows to the results and the detail,
+        # which need 15 rows with the other bars.
+        height = self.size.height
+        container.styles.max_height = 10 if height >= 24 else max(0, height - 15)
+        # Under 17 rows the 20% cap of the results leaves only their border.
+        self.query_one("#results-list").styles.max_height = None if height >= 17 else 3
         new_w = container.size.width or 0
         if new_w and new_w != getattr(self, "_last_sub_width", 0):
             self._last_sub_width = new_w

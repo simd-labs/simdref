@@ -92,3 +92,15 @@ def test_search_tab_actions_do_nothing_on_the_annotate_tab():
                 assert {"c", "f", "escape"} <= set(app.screen.active_bindings)
 
     asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("size", [(40, 15), (80, 24)])
+def test_results_and_detail_keep_a_row_on_a_short_terminal(size):
+    async def scenario():
+        app = SimdrefApp(initial_query="vaddps")
+        async with app.run_test(size=size) as pilot:
+            await _settle(app, pilot)
+            for selector in ("#results-list", "#detail-scroll"):
+                assert app.query_one(selector).content_region.height >= 1, selector
+
+    asyncio.run(scenario())
