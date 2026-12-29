@@ -133,7 +133,10 @@ See above. All rows carry `source_kind="measured"`.
 - Limits: RVV rows hold for LMUL 1 at SEW 64. A line can spell an alias by its base name, and it then shows the base row. `madd x0, x1, x2, xzr` shows the `madd` row, and `mul` is faster.
 - Arm guide rows: a guide row attaches only to the forms whose `llvm-mca` timing equals the guide timing. The guides list one mnemonic in several groups, and a group does not name its forms.
 - Disagreement: when the guide and `llvm-mca` give different timings, the form keeps the `llvm-mca` value and the label says `modeled (llvm-mca)`. On Neoverse N2, scalar `frecps` shows 2 cycles from LLVM where the guide has 4.
-- Coverage: 17 AArch64 cores (Cortex-A72/76/78, Cortex-X1/X2, Neoverse-N1/N2/E1/V1/V2/V3/V3AE, Apple M1/M2, A64FX, ThunderX2), 7 RISC-V cores (SiFive U74/X280/P400/P600, XiangShan C908/C910, SpacemiT X60).
+- Coverage: 17 AArch64 cores (Cortex-A72/76/78, Cortex-X1/X2, Neoverse-N1/N2/N3/E1/V1/V2/V3/V3AE, Apple M1/M2, A64FX, ThunderX2), 6 RISC-V cores (SiFive U74/X280/P400/P600, XiangShan Nanhu, SpacemiT X60).
+- Shared models: LLVM 23 times some cores with the model of a related core. Cortex-A72 uses Cortex-A57, Cortex-A76 uses Neoverse N1, Cortex-A78 uses Neoverse N2, Cortex-X1 uses Neoverse V1, Cortex-X2 uses Neoverse V2, Neoverse E1 uses Cortex-A53, Apple M1 and M2 use Cyclone.
+- No T-Head core: LLVM 23 has no scheduling model for C908, C910 or C920.
+- SpacemiT X60: the RVV rows need LLVM 22 or later. LLVM 21 has only the scalar model.
 - License: Apache-2.0 with LLVM exception.
 - `simdref build` uses the `simdref[ingest]` extra. It aborts with an install hint when an LLVM binary is missing. `simdref update` fetches the pre-built release catalog, needs no LLVM.
 

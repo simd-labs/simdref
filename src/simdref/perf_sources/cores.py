@@ -1,7 +1,7 @@
 """Canonical core-id table.
 
 Upstream sources disagree about core naming: LLVM uses ``neoverse-n1``,
-rvv-bench labels its rows ``c908``/``c910``. This module
+the Arm guides ``Neoverse-N1``. This module
 maps every upstream alias to a single canonical id used inside
 ``InstructionRecord.arch_details`` so lookups and filters are deterministic.
 """
@@ -73,6 +73,8 @@ AARCH64_CORES: tuple[CoreSpec, ...] = _specs(
 # specific part names p450 and p670 (the default LLVM CPU names for
 # those families). The canonical id is kept generic so catalog
 # consumers can filter by family rather than part.
+# LLVM 23 has no T-Head scheduling model: it times xt-c910v2 and xt-c920v2
+# with its generic out-of-order model. So no T-Head core has a row here.
 RISCV_CORES: tuple[CoreSpec, ...] = _specs(
     "riscv",
     (
@@ -80,9 +82,8 @@ RISCV_CORES: tuple[CoreSpec, ...] = _specs(
         ("sifive-x280", "sifive-x280", "X280"),
         ("sifive-p400", "sifive-p450", "P400 P450 sifive-p450"),
         ("sifive-p600", "sifive-p670", "P600 P670 sifive-p670"),
-        ("c908", "xiangshan-nanhu", "C908"),
-        ("c910", "xiangshan-nanhu", "C910"),
-        ("x60", "sifive-x280", "Spacemit-X60 X60"),
+        ("xiangshan-nanhu", "xiangshan-nanhu", "Nanhu"),
+        ("x60", "spacemit-x60", "Spacemit-X60 X60"),
     ),
 )
 

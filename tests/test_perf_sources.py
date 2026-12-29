@@ -16,7 +16,7 @@ from simdref.perf_sources import (
     merge_perf_rows,
     parse_llvm_mca_json,
 )
-from simdref.perf_sources.cores import CoreSpec
+from simdref.perf_sources.cores import AARCH64_CORES, RISCV_CORES, CoreSpec, core_for
 from simdref.perf_sources.llvm_mca import LLVMMcaError
 from simdref.perf_sources.llvm_scheduling import (
     LLVMSchedulingError,
@@ -46,12 +46,19 @@ class CoresTests(unittest.TestCase):
 
     def test_core_architecture(self):
         self.assertEqual(core_architecture("neoverse-n1"), "aarch64")
-        self.assertEqual(core_architecture("c908"), "riscv")
+        self.assertEqual(core_architecture("x60"), "riscv")
         self.assertIsNone(core_architecture("nope"))
 
     def test_canonical_cores_cover_x86_aarch64_riscv(self):
         arches = {c.architecture for c in CANONICAL_CORES}
         self.assertEqual(arches, {"aarch64", "riscv", "x86"})
+
+    def test_no_core_borrows_the_model_of_another_core(self):
+        # LLVM times these cores. x60 took the X280 model, c908 and c910 took Nanhu.
+        cpus = [core.llvm_cpu for core in AARCH64_CORES + RISCV_CORES]
+        self.assertEqual(sorted(set(cpus)), sorted(cpus))
+        self.assertEqual(core_for("x60").llvm_cpu, "spacemit-x60")
+        self.assertIsNone(core_for("c910"))
 
     def test_x86_core_aliases_resolve(self):
         # Canonical ids use uops.info short codes; aliases cover LLVM
