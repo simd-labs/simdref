@@ -161,6 +161,19 @@ def test_summary_stays_generated_without_description():
     )
 
 
+def test_title_brief_without_a_period_is_a_sentence_of_its_own():
+    row = {
+        "mnemonic": "abs",
+        "brief": "Absolute value",
+        "ptx_isa": ["6.5"],
+        "description": {"PTX ISA Notes": "Introduced in PTX ISA version 6.5."},
+    }
+    records = parse_ptx_instructions_payload(
+        json.dumps({"format": BUNDLE_FORMAT, "instructions": [row]})
+    )
+    assert records[0].summary == "Absolute value. Introduced in PTX ISA version 6.5."
+
+
 # Lines of the real page: the shapes that a "first number" rule reads wrong.
 _ADD = {
     "PTX ISA Notes": "Introduced in PTX ISA version 1.0.\nadd.u8x4 introduced in PTX ISA version 9.2.",

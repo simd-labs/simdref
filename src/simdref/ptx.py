@@ -904,6 +904,8 @@ def _generate_summary(row: dict[str, Any]) -> str:
             parts.append("Qualifier sets: " + ", ".join(names) + ".")
         parts.extend(facts)
         return " ".join(parts)
+    if facts and lead[-1] not in ".:;!?":
+        lead += "."
     return " ".join([lead, *facts])
 
 
