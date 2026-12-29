@@ -16,6 +16,7 @@ from simdref.display import (
     instruction_query_text,
     instruction_variant_items,
     isa_sort_key,
+    isa_subs,
     isa_visible,
     measurement_rows,
     normalize_instruction_query,
@@ -97,6 +98,23 @@ class DisplayISATests(unittest.TestCase):
         self.assertEqual(isa_family("SVE2"), "Arm")
         self.assertEqual(isa_family("NEON"), "Arm")
         self.assertEqual(isa_family("Zvkned"), "RISC-V")
+
+    def test_base_isa_tokens_have_their_family(self):
+        families = {
+            "Arm": "A64 LSE SME2 RME_GPC3 SPECRES2",
+            "RISC-V": "I M F D Q H S Sm Sdext Svinval Zba Zicsr Zfbfmin",
+            "x86": "I486REAL LONGMODE POPCNT LZCNT MOVBE ADOX_ADCX FXSAVE64",
+            "Other": "SM3 SM4_128 SMAP SHA XSAVE KNCNI",
+        }
+        for family, tokens in families.items():
+            for token in tokens.split():
+                self.assertEqual(isa_family(token), family, token)
+
+    def test_a_base_token_belongs_to_each_sub_isa_of_its_family(self):
+        self.assertEqual(isa_subs(["A64", "LSE"]), ["NEON", "SVE", "SVE2", "SME"])
+        self.assertEqual(isa_subs(["Zba"]), ["V", "ZVE", "ZV"])
+        self.assertEqual(isa_subs(["SME2", "SVE2p1"]), ["SME", "SVE2"])
+        self.assertEqual(isa_subs(["POPCNT", "XOP"]), [])
 
     def test_display_architecture(self):
         self.assertEqual(display_architecture("arm"), "Arm")

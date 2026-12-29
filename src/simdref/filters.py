@@ -9,6 +9,7 @@ re-exported through :mod:`simdref.display` for back-compat and serialised to
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from functools import lru_cache
 import sqlite3
 from typing import Any, Iterable
 
@@ -196,15 +197,57 @@ def record_arm_arch(record: Any) -> str | None:
     return derive_arm_arch(_record_isa(record), dict(metadata))
 
 
+def isa_chosen(
+    isa: Iterable[str], families: Iterable[str] | None, subs: Iterable[str] | None = None
+) -> bool:
+    """Whether the ISA tokens of one row pass the family and sub-ISA choice.
+
+    One rule for the TUI, the CLI and the web export. An empty family choice
+    passes every family, and a ``None`` sub-ISA choice every sub-ISA.
+    """
+    if not families and subs is None:
+        return True
+    from simdref.display import isa_family, isa_subs  # local import avoids cycle
+
+    for token in isa:
+        family = isa_family(token)
+        if families and family not in families:
+            continue
+        if subs is None or family not in FAMILY_SUB_ORDER or set(subs) & set(isa_subs([token])):
+            return True
+    return False
+
+
+@lru_cache(maxsize=4)
+def _isa_strings(conn: sqlite3.Connection, table: str) -> tuple[str, ...]:
+    return tuple(row[0] for row in conn.execute(f"SELECT DISTINCT isa FROM {table}"))
+
+
+def isa_clause(
+    conn: sqlite3.Connection,
+    table: str,
+    families: Iterable[str] | None,
+    subs: Iterable[str] | None = None,
+) -> tuple[str, list[str]]:
+    """``isa_chosen`` as a SQL condition on *table*, with its bind values.
+
+    The catalog has a few hundred distinct ISA strings, so the Python rule
+    decides each one and SQL compares whole strings.
+    """
+    if not families and subs is None:
+        return "", []
+    values = [v for v in _isa_strings(conn, table) if isa_chosen(v.split(), families, subs)]
+    return f"{table}.isa IN ({','.join('?' * len(values))})", values
+
+
 def arm_arch_visible(
     isa: Iterable[str] | None, bucket: str | None, enabled: Iterable[str] | None
 ) -> bool:
     """Whether one row passes the arm_arch facet.
 
     One rule for the TUI, the CLI and the web export. No choice passes
-    every row. Only Arm rows are filtered, and an Arm row needs a bucket
-    from the chosen set, so a row without a bucket hides while the facet
-    is on. The web app hides the same rows.
+    every row. Only Arm rows are filtered. An Arm row without a bucket is an
+    instruction row, and those come from the A64 instruction set only.
     """
     if not enabled:
         return True
@@ -212,14 +255,13 @@ def arm_arch_visible(
 
     if "Arm" not in {isa_family(v) for v in (isa or [])}:
         return True
-    return bucket in set(enabled)
+    return (bucket or "A64") in set(enabled)
 
 
 def arm_archs_from_db(conn: sqlite3.Connection) -> dict[str, str]:
     """Intrinsic name to A32/A64/BOTH bucket, for the search-side facet.
 
-    Reads the indexed ``arm_arch`` column. A row outside the map carries
-    no bucket and hides while the facet is on.
+    Reads the indexed ``arm_arch`` column. A row outside the map has no bucket.
     """
     try:
         rows = conn.execute(
@@ -426,25 +468,21 @@ class FilterSpec:
         enabled_families: Iterable[str] | None = None,
         enabled_categories: Iterable[str] | None = None,
         enabled_arm_arch: Iterable[str] | None = None,
+        *,
+        conn: sqlite3.Connection | None = None,
     ) -> tuple[str, list[Any]]:
         """Return a SQL ``WHERE`` fragment and bind values for *table*.
 
         Both ``intrinsics_data`` and ``instructions_data`` carry an indexed
-        ``category`` column (schema v10+). ISA family filtering relies on
-        substring match against the space-joined ``isa`` column.
+        ``category`` column (schema v10+). The ISA filter needs *conn*, see
+        ``isa_clause``.
         """
         clauses: list[str] = []
         binds: list[Any] = []
         if enabled_families:
-            family_tokens: set[str] = set()
-            for fam in enabled_families:
-                family_tokens.update(self.family_sub_order.get(fam, []))
-                family_tokens.add(fam)
-            if family_tokens:
-                clauses.append(
-                    "(" + " OR ".join(f"{table}.isa LIKE ?" for _ in family_tokens) + ")"
-                )
-                binds.extend(f"%{tok}%" for tok in family_tokens)
+            clause, values = isa_clause(conn, table, enabled_families)
+            clauses.append(clause)
+            binds.extend(values)
         if enabled_categories and table in ("intrinsics_data", "instructions_data"):
             categories_list = list(enabled_categories)
             if categories_list:

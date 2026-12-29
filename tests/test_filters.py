@@ -15,6 +15,7 @@ from simdref.filters import (
     PresetSpec,
     X86_64_V4_SUBS,
     build_filter_spec,
+    isa_clause,
     load_categories_from_db,
 )
 
@@ -71,12 +72,27 @@ class FilterSpecSqlPredicateTests(unittest.TestCase):
         self.assertEqual(clause, "")
         self.assertEqual(binds, [])
 
-    def test_sql_predicate_family_expands_to_sub_tokens(self):
-        spec = FilterSpec()
-        clause, binds = spec.sql_predicate("intrinsics_data", enabled_families=["Arm"])
-        self.assertIn("intrinsics_data.isa LIKE ?", clause)
-        # Family "Arm" should expand to its sub tokens plus the family label.
-        self.assertTrue(any("NEON" in b or "SVE" in b or "Arm" in b for b in binds))
+    def test_isa_clause_equals_the_python_rule(self):
+        rows = ["SSE2", "AVX512F AVX512VL", "AVX512ER", "BMI1", "SVE SME", "A64", "A64 LSE"]
+        rows += ["V", "Zba", "Zvbb", "KNCNI", "PTX"]
+        conn = sqlite3.connect(":memory:")
+        conn.execute("CREATE TABLE intrinsics_data (isa TEXT)")
+        conn.executemany("INSERT INTO intrinsics_data VALUES (?)", [(isa,) for isa in rows])
+        choices = {
+            (("x86",), None): ["BMI1"],
+            (("Other",), None): ["KNCNI"],
+            (("AVX-512",), None): ["AVX512F AVX512VL", "AVX512ER"],
+            (("AVX-512",), ("AVX512VL",)): ["AVX512F AVX512VL"],
+            (("Arm",), ("NEON",)): ["A64", "A64 LSE"],
+            (("Arm", "RISC-V"), ("SVE", "V")): ["SVE SME", "A64", "A64 LSE", "V", "Zba"],
+            (("SSE",), ()): [],
+        }
+        for (families, subs), want in choices.items():
+            with self.subTest(families=families, subs=subs):
+                clause, binds = isa_clause(conn, "intrinsics_data", families, subs)
+                sql = f"SELECT isa FROM intrinsics_data WHERE {clause}"
+                self.assertEqual([row[0] for row in conn.execute(sql, binds)], want)
+        conn.close()
 
     def test_sql_predicate_category_applies_to_both_tables(self):
         # Schema v10 adds an indexed `category` column to instructions_data;
@@ -106,6 +122,7 @@ class FilterSpecSqlPredicateTests(unittest.TestCase):
             "intrinsics_data",
             enabled_families=["Arm"],
             enabled_categories=["Logical"],
+            conn=conn,
         )
         sql = "SELECT COUNT(*) FROM intrinsics_data"
         if clause:

@@ -181,6 +181,48 @@ X86_BASE_ISAS: frozenset[str] = frozenset(
         "I586",
         "X87",
         "CMOV",
+        # The scalar part of the psABI levels v1 to v3, in Intel and XED names.
+        "I286PROTECTED",
+        "I286REAL",
+        "I486REAL",
+        "PENTIUMREAL",
+        "PPRO",
+        "FATNOP",
+        "FCMOV",
+        "FCOMI",
+        "FXSR",
+        "FXSAVE",
+        "FXSAVE64",
+        "PAUSE",
+        "LONGMODE",
+        "CMPXCHG16B",
+        "LAHF",
+        "POPCNT",
+        "LZCNT",
+        "MOVBE",
+        "ADOXADCX",
+    }
+)
+
+# The features of the Arm A64 base instruction rows.
+ARM_BASE_ISAS: frozenset[str] = frozenset(
+    {
+        "A64",
+        "AARCH64",
+        "ASMV8P2",
+        "BRBE",
+        "CMPBR",
+        "GCIE",
+        "GCS",
+        "ITE",
+        "LSE",
+        "LSUI",
+        "MTE",
+        "RMEGPC3",
+        "S1POE2",
+        "SPECRES",
+        "SPECRES2",
+        "SYSINSTR128",
     }
 )
 
@@ -380,6 +422,17 @@ def normalize_isa_token(isa: str) -> str:
     return isa.upper().replace(" ", "").replace("-", "").replace("_", "").replace(".", "")
 
 
+def _is_riscv_isa(isa: str) -> bool:
+    """Whether a raw token follows the RISC-V extension naming.
+
+    One capital letter, or ``Z``/``S`` and lower case ("Zba", "Svinval").
+    No other architecture of the catalog writes such a token.
+    """
+    if len(isa) == 1:
+        return isa in "IEMAFDQCBHSV"
+    return isa[:1] in ("Z", "S") and isa[1:].islower()
+
+
 def isa_family(isa: str) -> str:
     """Map a single ISA token to its high-level family."""
     d = normalize_isa_token(display_isa([isa]) or isa)
@@ -389,9 +442,9 @@ def isa_family(isa: str) -> str:
         return "x86"
     if d == "SVML":
         return "SVML"
-    if d in {"AARCH64", "NEON", "SME"} or d.startswith("SVE"):
+    if d in ARM_BASE_ISAS or d == "NEON" or d.startswith(("SVE", "SME")):
         return "Arm"
-    if d == "V" or d.startswith("RV") or d.startswith("ZV") or d.startswith("ZVE"):
+    if _is_riscv_isa(isa) or d == "V" or d.startswith(("RV", "ZV")):
         return "RISC-V"
     if d == "PTX":
         return "PTX"
@@ -453,6 +506,22 @@ def isa_to_sub_isa(raw_isa: str) -> str | None:
             best = sub
             best_len = len(candidate)
     return best
+
+
+def isa_subs(values: list[str]) -> list[str]:
+    """Deduplicated sub-ISAs of a list of ISA tokens.
+
+    An Arm or RISC-V base token (``A64``, ``Zba``) has no sub-ISA of its own.
+    Each core of the family executes it, so it belongs to all of them.
+    """
+    subs: list[str] = []
+    for value in values:
+        sub = isa_to_sub_isa(value)
+        if sub:
+            subs.append(sub)
+        elif (family := isa_family(value)) in ("Arm", "RISC-V"):
+            subs.extend(FAMILY_SUB_ORDER[family])
+    return list(dict.fromkeys(subs))
 
 
 def isa_sort_key(values: list[str]) -> tuple[int, int, str]:

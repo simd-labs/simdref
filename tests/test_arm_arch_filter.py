@@ -67,8 +67,9 @@ class ArmArchVisibleTests(unittest.TestCase):
     def test_non_arm_rows_are_never_filtered(self):
         self.assertTrue(arm_arch_visible(["AVX"], None, frozenset({"A32", "BOTH"})))
 
-    def test_arm_row_without_bucket_hides(self):
+    def test_arm_row_without_bucket_is_an_a64_instruction(self):
         self.assertFalse(arm_arch_visible(["NEON"], None, frozenset({"A32", "BOTH"})))
+        self.assertTrue(arm_arch_visible(["NEON"], None, frozenset({"A64", "BOTH"})))
 
     def test_bucket_must_be_in_the_chosen_set(self):
         self.assertFalse(arm_arch_visible(["NEON"], "A64", frozenset({"A32", "BOTH"})))
@@ -117,10 +118,6 @@ class FilterStateArmArchTests(unittest.TestCase):
         self.assertFalse(state.matches(_arm(supported="v7")))
         self.assertTrue(state.matches(_arm(supported="A64")))
 
-    def test_rows_without_a_bucket_hide_while_the_facet_is_on(self):
-        state = FilterState(frozenset({"Arm"}), "", frozenset({"A64", "BOTH"}))
-        self.assertFalse(state.matches(_arm(supported="")))
-
     def test_no_facet_keeps_every_row(self):
         self.assertTrue(FilterState().matches(_arm(supported="A64")))
 
@@ -147,6 +144,31 @@ class TuiArmArchPresetTests(unittest.TestCase):
                     self.assertIn(app._arm_archs.get(result.key), {"A32", "BOTH"})
 
         asyncio.run(scenario())
+
+    def test_arm_presets_show_the_instruction_rows(self):
+        import contextlib
+
+        from simdref.filters import ARCH_PRESETS
+        from simdref.storage import open_db
+        from simdref.tui import _fts_search
+
+        with contextlib.closing(open_db()) as conn:
+            buckets = arm_archs_from_db(conn)
+            for name, shown in (("arm64", True), ("arm32", False)):
+                preset = ARCH_PRESETS[name]
+                for query in ("ldp", "fmla"):
+                    rows = _fts_search(
+                        conn,
+                        query,
+                        set(preset.families),
+                        set(preset.subs),
+                        enabled_kinds={"instruction"},
+                        enabled_arm_arch=preset.arm_arch,
+                        arm_archs=buckets,
+                    )
+                    self.assertEqual(bool(rows), shown, (name, query))
+                    if rows:
+                        self.assertTrue(rows[0].key.startswith(f"arm:{query} "), rows[0].key)
 
     def test_facet_map_covers_the_catalog_buckets(self):
         import contextlib

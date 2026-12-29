@@ -33,7 +33,5 @@ def test_tokenize_name() -> None:
 
 
 def test_fts_match_query() -> None:
-    assert _fts_match_query("VADDPS (YMM, YMM, YMM)") == (
-        '"vaddps"* AND "ymm"* AND "ymm"* AND "ymm"*'
-    )
+    assert _fts_match_query("VADDPS (YMM, YMM, YMM)") == '"vaddps"* AND "ymm"*'
     assert _fts_match_query("!!!") == ""

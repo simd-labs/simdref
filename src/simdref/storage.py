@@ -735,7 +735,7 @@ def load_instructions_by_mnemonic_prefix_from_db(
 
 
 def _fts_match_query(query: str) -> str:
-    tokens = [token.casefold() for token in _alnum_runs(query)]
+    tokens = dict.fromkeys(token.casefold() for token in _alnum_runs(query))
     return " AND ".join(f'"{token}"*' for token in tokens if token)
 
 
@@ -748,6 +748,7 @@ def _append_filter_clause(
     binds: list,
     match_marker: str,
     enabled_arm_arch=None,
+    conn: sqlite3.Connection | None = None,
 ) -> str:
     """Splice a FilterSpec WHERE fragment into the SQL query after the
     FTS MATCH placeholder, so bind ordering stays correct.
@@ -763,6 +764,7 @@ def _append_filter_clause(
         enabled_families=enabled_families,
         enabled_categories=enabled_categories,
         enabled_arm_arch=enabled_arm_arch,
+        conn=conn,
     )
     if not clause:
         return base_sql
@@ -806,6 +808,7 @@ def _search_candidates_from_db(
         binds,
         match_marker=f"{fts} MATCH ?",
         enabled_arm_arch=enabled_arm_arch,
+        conn=conn,
     )
     binds.append(limit)
     rows = conn.execute(sql, binds).fetchall()

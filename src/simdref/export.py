@@ -39,7 +39,7 @@ from simdref.display import (
     display_instruction_form,
     isa_families,
     isa_family,
-    isa_to_sub_isa,
+    isa_subs,
     strip_instruction_decorators,
 )
 from simdref.perf import (
@@ -293,9 +293,7 @@ def _search_intrinsics(catalog: Catalog, instr_perf: dict[str, tuple[str, str]])
             "display_architecture": display_architecture(item.architecture),
             "display_isa": display_isa(item.isa),
             "isa_families": isa_families(item.isa),
-            "isa_subs": list(
-                dict.fromkeys(filter(None, (isa_to_sub_isa(value) for value in item.isa)))
-            ),
+            "isa_subs": isa_subs(item.isa),
             "search_fields": fields,
         }
         primary = _intrinsic_primary_instr(item)
@@ -342,9 +340,7 @@ def _search_instructions(catalog: Catalog, instr_perf: dict[str, tuple[str, str]
             "display_mnemonic": strip_instruction_decorators(item.mnemonic),
             "display_isa": display_isa(item.isa),
             "isa_families": isa_families(item.isa),
-            "isa_subs": list(
-                dict.fromkeys(filter(None, (isa_to_sub_isa(value) for value in item.isa)))
-            ),
+            "isa_subs": isa_subs(item.isa),
             "search_fields": fields,
         }
         sm = record_sm_floor(item)

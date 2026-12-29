@@ -146,10 +146,10 @@ from simdref.display import (
     instruction_metadata_rows,
     metadata_and_link_rows,
     latency_pair_rows,
-    normalize_isa_token,
     measurement_rows,
     uarch_sort_key,
 )
+from simdref.filters import arm_arch_visible, isa_clause
 from simdref.queries import linked_instruction_records
 from simdref.search import SearchResult, _classify_query
 from simdref.storage import (
@@ -182,15 +182,6 @@ _ISA_FAMILIES: list[str] = [
 # The chip row mirrors FilterSpec.chip_families: preset-only families stay
 # reachable through the preset row, never as a chip.
 _ISA_CHIP_FAMILIES: list[str] = [f for f in _ISA_FAMILIES if f not in PRESET_ONLY_FAMILIES]
-
-
-def _isa_matches_sub(isa: str, sub_isa: str) -> bool:
-    """Return whether a raw ISA token belongs to the given sub-ISA."""
-    normalized_isa = normalize_isa_token(isa)
-    normalized_sub = normalize_isa_token(sub_isa)
-    return normalized_isa == normalized_sub or (
-        normalized_isa.startswith(normalized_sub) and len(normalized_isa) > len(normalized_sub)
-    )
 
 
 def _normalize_sub_isa_selection(
@@ -273,6 +264,9 @@ def _name_match_score(name: str, terms: list[str]) -> int:
     # Bonus if ALL terms are in the name
     if matched == len(terms):
         score += 50
+    # Bonus for whole words: "mov" is in "mov (r64, r64)", not in "movsb".
+    if set(terms) <= set(name_lower.split()):
+        score += 30
     # Bonus for contiguous substring: "256 add ps" in "mm256 add ps"
     query_joined = " ".join(terms)
     if query_joined in name_lower:
@@ -309,20 +303,11 @@ def _fts_search(
     terms = [t.lower() for t in fts_query.replace("_", " ").strip().split() if t]
     if not terms:
         return results
-    term_expr = " ".join(f'"{t}"*' for t in terms)
+    term_expr = " ".join(f'"{t}"*' for t in dict.fromkeys(terms))
     # Search name/name_tokens first (precise), fall back to all columns (broad)
     fts_expr = f"{{name name_tokens}} : {term_expr}"
     fts_expr_broad = term_expr
 
-    # Build an ISA LIKE-clause fragment so SQLite can drop non-matching rows
-    # before we ever hand them to Python. Sub-ISA tokens (e.g. "SSE2") are
-    # substring-matched against the isa column.
-    #
-    # Families without a sub-ISA breakdown (e.g. "x86", "MMX", "APX", "AVX10",
-    # "SVML", "Other") have raw ISA tokens like "I86" or "BMI1" — none of which
-    # contain the family-name string. We can't construct a sound LIKE pattern
-    # for those, so when any such family is enabled we skip the SQL pushdown
-    # entirely and let the Python `_isa_visible` post-filter do the work.
     # Bias scoring by query classification (mirrors the web SPA): a mnemonic
     # query like "add" should rank instructions above intrinsics, while an
     # `_mm…`/`__m…` query should still favour intrinsics. Neutral queries get
@@ -335,90 +320,63 @@ def _fts_search(
     else:
         intrinsic_bias, instruction_bias, default_kind = 0, 0, "intrinsic"
 
-    has_no_sub_family = bool(enabled_families) and any(
-        not FAMILY_SUB_ORDER.get(fam) for fam in enabled_families
-    )
-    isa_like_tokens: list[str] = []
-    if not has_no_sub_family and enabled_sub_isas is not None:
-        isa_like_tokens.extend(enabled_sub_isas)
-    # Normalise the isa column the same way _isa_matches_sub does: strip
-    # hyphens so "AVX-512F" matches a pushed-down "AVX512F" pattern. REPLACE
-    # isn't indexed, but it runs only over FTS-matching rows.
-    if isa_like_tokens:
-        normalized_tokens = [tok.replace("-", "") for tok in isa_like_tokens]
-        isa_like_sql = (
-            "(" + " OR ".join("REPLACE(isa, '-', '') LIKE ?" for _ in normalized_tokens) + ")"
-        )
-        isa_like_params = [f"%{tok}%" for tok in normalized_tokens]
-    else:
-        isa_like_sql = ""
-        isa_like_params = []
+    def _isa_filter(table: str) -> tuple[str, list[str]]:
+        clause, values = isa_clause(conn, table, enabled_families, enabled_sub_isas)
+        return (f" AND {clause}" if clause else ""), values
 
-    def _isa_visible(isa_str: str) -> bool:
-        parts = [v.strip() for v in isa_str.replace(",", " ").split() if v.strip()]
-        families = {isa_family(v) for v in parts}
-        if enabled_families and not families & enabled_families:
-            return False
-        if enabled_sub_isas is not None:
-            for p in parts:
-                for sub in enabled_sub_isas:
-                    if _isa_matches_sub(p, sub):
-                        return True
-                if isa_family(p) not in FAMILY_SUB_ORDER:
-                    return True
-            return False
-        return True
+    intrinsic_isa_sql, intrinsic_isa_params = _isa_filter("intrinsics_fts")
+    instruction_isa_sql, instruction_isa_params = _isa_filter("instructions_fts")
 
     # Collect candidates and re-rank by name match quality
     candidates: list[tuple[int, SearchResult]] = []
 
     seen: set[str] = set()
 
-    def _arm_row_visible(isa_str: str, key: str) -> bool:
-        """The arm_arch facet on one row, keyed like the web export."""
-        if not enabled_arm_arch:
-            return True
-        from simdref.filters import arm_arch_visible
-
-        tokens = [v.strip() for v in isa_str.replace(",", " ").split() if v.strip()]
-        return arm_arch_visible(tokens, (arm_archs or {}).get(key), enabled_arm_arch)
+    def _visible(row: sqlite3.Row, key: str) -> bool:
+        """The seen-set, the arm_arch facet and the category facet on one row."""
+        if row[key] in seen:
+            return False
+        if not arm_arch_visible(
+            row["isa"].split(), (arm_archs or {}).get(row[key]), enabled_arm_arch
+        ):
+            return False
+        # The category facet narrows category-carrying intrinsics only: rows
+        # without a category stay visible, like on the web.
+        category = row["category"] if key == "name" else ""
+        return not (enabled_category and category and category != enabled_category)
 
     def _target_candidate_count() -> int:
         return offset + limit + max(limit, 20)
 
-    # With the ISA LIKE filter in SQL, fetch_limit can stay modest — the
-    # filter drops non-matching rows before they reach Python.
-    isa_filter_clause = f" AND {isa_like_sql}" if isa_like_sql else ""
-
-    def _query_rows(expr: str, sqls: tuple[str, ...], key: str) -> list[sqlite3.Row]:
+    def _query_rows(
+        expr: str, sqls: tuple[str, ...], isa_params: list[str], key: str
+    ) -> list[sqlite3.Row]:
         """Fetch rows via *sqls* (first success wins), doubling the fetch
-        limit until enough ISA-visible rows are found or the cap is hit."""
+        limit until enough visible rows are found or the cap is hit."""
         rows: list[sqlite3.Row] = []
         fetch_limit = max((offset + limit) * 2, 60)
         while fetch_limit <= 5000:
             for sql in sqls:
                 try:
-                    rows = conn.execute(sql, (expr, *isa_like_params, fetch_limit)).fetchall()
+                    rows = conn.execute(sql, (expr, *isa_params, fetch_limit)).fetchall()
                     break
                 except sqlite3.OperationalError:
                     continue
-            visible = sum(
-                1 for row in rows if row[key] not in seen and _isa_visible(row["isa"] or "")
-            )
+            visible = sum(1 for row in rows if _visible(row, key))
             if visible >= _target_candidate_count() or len(rows) < fetch_limit:
                 return rows
             fetch_limit *= 2
         return rows
 
     intrinsic_sqls = (
-        f"SELECT name, summary, description, isa, category FROM intrinsics_fts WHERE intrinsics_fts MATCH ?{isa_filter_clause} ORDER BY rank LIMIT ?",
-        f"SELECT name, description, isa, category FROM intrinsics_fts WHERE intrinsics_fts MATCH ?{isa_filter_clause} ORDER BY rank LIMIT ?",
+        f"SELECT name, summary, description, isa, category FROM intrinsics_fts WHERE intrinsics_fts MATCH ?{intrinsic_isa_sql} ORDER BY rank LIMIT ?",
+        f"SELECT name, description, isa, category FROM intrinsics_fts WHERE intrinsics_fts MATCH ?{intrinsic_isa_sql} ORDER BY rank LIMIT ?",
     )
     instruction_sql = f"""
         SELECT instructions_data.db_key, instructions_fts.key, instructions_fts.summary, instructions_fts.isa
         FROM instructions_fts
         JOIN instructions_data ON instructions_data.rowid = instructions_fts.rowid
-        WHERE instructions_fts MATCH ?{isa_filter_clause.replace("REPLACE(isa,", "REPLACE(instructions_fts.isa,")}
+        WHERE instructions_fts MATCH ?{instruction_isa_sql}
         ORDER BY rank
         LIMIT ?
         """
@@ -430,15 +388,13 @@ def _fts_search(
     want_intrinsic = enabled_kinds is None or "intrinsic" in enabled_kinds
     want_instruction = enabled_kinds is None or "instruction" in enabled_kinds
     for expr in search_exprs:
-        rows = _query_rows(expr, intrinsic_sqls, "name") if want_intrinsic else []
+        rows = (
+            _query_rows(expr, intrinsic_sqls, intrinsic_isa_params, "name")
+            if want_intrinsic
+            else []
+        )
         for row in rows:
-            if row["name"] in seen or not _isa_visible(row["isa"] or ""):
-                continue
-            if not _arm_row_visible(row["isa"] or "", row["name"]):
-                continue
-            # The category facet narrows category-carrying rows only: rows
-            # without a category stay visible, like on the web.
-            if enabled_category and row["category"] and row["category"] != enabled_category:
+            if not _visible(row, "name"):
                 continue
             seen.add(row["name"])
             subtitle = (
@@ -453,11 +409,13 @@ def _fts_search(
             )
             candidates.append((_name_match_score(row["name"], terms) + intrinsic_bias, result))
 
-        irows = _query_rows(expr, (instruction_sql,), "db_key") if want_instruction else []
+        irows = (
+            _query_rows(expr, (instruction_sql,), instruction_isa_params, "db_key")
+            if want_instruction
+            else []
+        )
         for row in irows:
-            if row["db_key"] in seen or not _isa_visible(row["isa"] or ""):
-                continue
-            if not _arm_row_visible(row["isa"] or "", row["db_key"]):
+            if not _visible(row, "db_key"):
                 continue
             seen.add(row["db_key"])
             result = SearchResult(
