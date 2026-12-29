@@ -624,6 +624,8 @@ def a64xml_briefs_from_xml(text: str) -> dict[str, str]:
         if docvar.get("key") == "mnemonic"
     ]
     keys = {html.escape(name, quote=False).upper() for name in names if name.strip()}
+    if brief in keys:  # "SM3SS1" describes nothing; the ACLE text does
+        return {}
     return dict.fromkeys(keys, html.escape(brief, quote=False))
 
 

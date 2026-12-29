@@ -48,7 +48,7 @@ Run `python tools/audit_coverage.py report` for live coverage. Snapshot at `docs
 - Format: tar.gz with one XML file per instruction. The `<desc><brief>` paragraph is the one-line summary of each row whose `operation_id` names the file. A row with no file takes the ACLE line of its mnemonic.
 - License: Arm Proprietary Notice in `notice.xml` (LES-PRE-20349). Same terms as the Arm Neoverse guides entry below: "No part of this document may be reproduced in any form by any means without the express prior written permission of Arm Limited (“Arm”). No license, express or implied, by estoppel or otherwise to any intellectual property rights is granted by this document unless specifically stated."
 - Refresh: follows the Exploration Tools releases. The build pins size and sha256 in `src/simdref/ingest_sources.py`.
-- Gaps: 18 placeholder rows keep generated text. The release does not name those 16 mnemonics.
+- Gaps: 19 placeholder rows keep generated text. The release does not name those 17 mnemonics. The briefs of the seven SM3 files repeat the instruction name, so these rows take the ACLE line.
 
 ## RISC-V
 

@@ -133,6 +133,12 @@ def test_non_xml_member_is_skipped():
     assert a64xml_briefs_from_xml("<!ELEMENT toptitle EMPTY>\n") == {}
 
 
+def test_brief_that_repeats_the_name_is_no_brief():
+    text = _xml("abs.xml").replace("Absolute value", "ABS")
+    assert "<para>ABS</para>" in text
+    assert a64xml_briefs_from_xml(text) == {}
+
+
 def test_docvars_and_heading_key_the_same_brief():
     briefs = a64xml_briefs_from_xml(_xml("stfmaxnm.xml"))
     assert briefs == {
