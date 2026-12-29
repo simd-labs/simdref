@@ -55,6 +55,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The messages of the first catalog download go to stderr, not into the JSON output.
 - `install.sh` installs `isa` in addition to `simdref`.
 - `annotate` shows the summary of 612 more x86 forms, such as `VPMADD52LUQ`. Before, a number in the summary that is not the operand width hid it.
+- `VLDDQU` has a summary, and the summary of `VPCMOV` does not say "Masked".
 
 ## [0.0.22], 2026-12-29
 

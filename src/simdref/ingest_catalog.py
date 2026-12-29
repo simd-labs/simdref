@@ -131,7 +131,11 @@ def _summary_prefix(mnemonic: str, operand_details: list[dict[str, str]], summar
     upper = mnemonic.upper()
     lowered = summary.casefold()
     # A compare writes its mask operand, a write mask is read.
-    has_mask_operand = any(op.get("xtype") == "i1" and op.get("r") == "1" for op in operand_details)
+    # The vectors of VPCMOV have i1 elements too, a mask register has 64 bits.
+    has_mask_operand = any(
+        op.get("xtype") == "i1" and op.get("r") == "1" and op.get("width") == "64"
+        for op in operand_details
+    )
     if (
         upper.endswith("_Z")
         and "zero-mask" not in lowered
@@ -288,7 +292,8 @@ def _split_summary_camel_seams(text: str) -> str:
 
 
 # uops.info gives these mnemonics no summary, or one word for all shifts. The
-# titles are those of the Intel SDM.
+# titles are those of the Intel SDM. The title of VLDDQU leaves out "128 Bits",
+# because the YMM form loads 256.
 _SDM_TITLES = {
     "SHL": "Shift Left",
     "SHR": "Shift Right",
@@ -299,6 +304,7 @@ _SDM_TITLES = {
     "PREFETCHT0": "Prefetch Data Into Caches",
     "PREFETCHT1": "Prefetch Data Into Caches",
     "PREFETCHT2": "Prefetch Data Into Caches",
+    "VLDDQU": "Load Unaligned Integer",
 }
 
 

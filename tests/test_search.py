@@ -247,6 +247,7 @@ class SearchTests(unittest.TestCase):
             ("PREFETCHT0", "", "Prefetch Data Into Caches."),
             ("JMP", "Jump", "Jump."),
             ("FADD", "Add", "Add."),
+            ("VLDDQU", "Load Unaligned Integer 128 Bits", "Load Unaligned Integer."),
         ):
             self.assertEqual(_instruction_summary(mnemonic, raw, operands), expected)
 
@@ -260,6 +261,9 @@ class SearchTests(unittest.TestCase):
         self.assertEqual(_instruction_summary("VCMPPS", title, compare), f"{title}.")
         masked = [compare[0], {"type": "reg", "width": "64", "xtype": "i1", "r": "1"}, *compare[1:]]
         self.assertEqual(_instruction_summary("VCMPPS", title, masked), f"Masked {title}.")
+        # XOP has no mask register: the vectors of VPCMOV have elements of one bit.
+        vectors = [{"type": "reg", "width": "128", "xtype": "i1", "r": "1"}] * 3
+        self.assertEqual(_instruction_summary("VPCMOV", "", vectors), "Vpcmov 128-bit operands.")
 
     def test_masked_summary_prefix(self):
         summary = _instruction_summary(
