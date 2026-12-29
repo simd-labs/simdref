@@ -1451,6 +1451,14 @@ class LspLineEndTests(unittest.TestCase):
                 self.assertIn(1, [h["position"]["line"] for h in server.hints(ASM_URI)])
 
 
+class AsmLineAtTests(unittest.TestCase):
+    def test_line_lookup_is_linear(self):
+        text = "\n".join(["addq $4, %rdx"] * 20000 + ["ret"])
+        started = time.monotonic()
+        self.assertEqual(lsp._asm_line_at(text, "", "a.s", len(text)), "ret")
+        self.assertLess(time.monotonic() - started, 1.0)
+
+
 class AsmLineTests(unittest.TestCase):
     def test_label_plus_instruction_and_comment_commas(self):
         self.assertEqual(

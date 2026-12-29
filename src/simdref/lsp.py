@@ -1620,12 +1620,7 @@ def _asm_line_at(text: str, language_id: str, uri: str, offset: int) -> str | No
                         return body[low:high]
                 return body[spans[-1][0] :]
         return None
-    lines = text.split("\n")
-    for line, source_line in enumerate(lines):
-        end = offset - sum(len(item) + 1 for item in lines[:line])
-        if 0 <= end <= len(source_line):
-            return source_line
-    return None
+    return text.split("\n")[text.count("\n", 0, offset)]
 
 
 def _offset_at(text: str, line: int, character: int) -> int:
