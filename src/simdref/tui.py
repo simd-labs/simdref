@@ -1012,7 +1012,8 @@ class HelpScreen(ModalScreen):
             key = getattr(binding, "key_display", None) or getattr(binding, "key", "")
             action = getattr(binding, "action", "")
             description = getattr(binding, "description", "") or action
-            if not key or (key, action) in seen:
+            # The "1-9" row stands for the nine digit bindings.
+            if not key or key.isdigit() or (key, action) in seen:
                 continue
             seen.add((key, action))
             rows.append(f"[cyan]{key:<10}[/] {description}")
@@ -1181,21 +1182,35 @@ class SimdrefApp(App):
 
     BINDINGS = [
         Binding("/", "focus_search", "Search", show=True),
-        Binding("ctrl+k", "focus_search", show=False),
+        Binding("ctrl+k", "focus_search", "Search", show=False),
         Binding("?", "show_help", "Help", show=True, priority=True),
         Binding("escape", "back", "Back", show=True),
         Binding("f", "toggle_all", "Expand/Collapse All", show=True),
         Binding("1-9", "pick(0)", "Pick result", show=True, key_display="1-9"),
         Binding("c", "copy_detail", "Copy", show=True),
         Binding("ctrl+t", "switch_tab", "Switch tab", show=True, priority=True, key_display="^t"),
-        Binding("ctrl+left", "ann_split(-0.05)", show=False, priority=True, key_display="^←"),
-        Binding("ctrl+right", "ann_split(0.05)", show=False, priority=True, key_display="^→"),
+        Binding(
+            "ctrl+left",
+            "ann_split(-0.05)",
+            "Narrow input pane",
+            show=False,
+            priority=True,
+            key_display="^←",
+        ),
+        Binding(
+            "ctrl+right",
+            "ann_split(0.05)",
+            "Widen input pane",
+            show=False,
+            priority=True,
+            key_display="^→",
+        ),
         Binding("q", "quit", "Quit", show=True),
         Binding("ctrl+d", "quit", "Quit", show=True, priority=True, key_display="^d"),
         # Non-priority so TextArea / Input consume letters while focused —
         # otherwise pasted asm containing "j"/"k" gets swallowed.
-        Binding("j", "list_cursor_down", show=False),
-        Binding("k", "list_cursor_up", show=False),
+        Binding("j", "list_cursor_down", "Next result", show=False),
+        Binding("k", "list_cursor_up", "Previous result", show=False),
         *[Binding(str(n), f"pick({n})", show=False) for n in range(1, 10)],
     ]
 

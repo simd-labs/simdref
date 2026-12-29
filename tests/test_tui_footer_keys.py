@@ -9,7 +9,7 @@ import pytest
 
 pytest.importorskip("textual")
 
-from textual.widgets import Collapsible, Input, ListView
+from textual.widgets import Collapsible, Input, ListView, Static
 
 from simdref.storage import SQLITE_PATH, sqlite_schema_is_current
 from simdref.tui import SimdrefApp
@@ -102,5 +102,21 @@ def test_results_and_detail_keep_a_row_on_a_short_terminal(size):
             await _settle(app, pilot)
             for selector in ("#results-list", "#detail-scroll"):
                 assert app.query_one(selector).content_region.height >= 1, selector
+
+    asyncio.run(scenario())
+
+
+def test_help_screen_fits_80x24_and_names_each_action():
+    async def scenario():
+        app = SimdrefApp(initial_view="annotate")
+        async with app.run_test(size=(80, 24)) as pilot:
+            await _settle(app, pilot)
+            app.action_show_help()
+            await pilot.pause()
+            box = app.screen.query_one(Static)
+            text = str(box.content)
+            assert len(text.split("\n")) <= box.content_region.height, text
+            assert "pick(" not in text and "_" not in text.replace("simdref", ""), text
+            assert "1-9" in text and "to close" in text
 
     asyncio.run(scenario())
