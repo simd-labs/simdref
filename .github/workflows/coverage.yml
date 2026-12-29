@@ -45,8 +45,7 @@ jobs:
           python-version: "3.14"
 
       - name: Install LLVM toolchain
-        # One LLVM version across the org: llvmorg-23.1.4 (tested version).
-        # 23 is now the stable line on apt.llvm.org.
+        # Installs the latest LLVM 23 of apt.llvm.org.
         run: |
           wget -qO /tmp/llvm.sh https://apt.llvm.org/llvm.sh
           chmod +x /tmp/llvm.sh

@@ -5,6 +5,15 @@ All notable changes to `simdref` are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- The summary of a PTX row quotes the sentence of the notes that names the instruction. Before, it could show the version or the GPU target of another form, such as `sm_90` for `add`.
+- CUDA intrinsics such as `clock` have the GPU target of their own row.
+- `isa rdseed` and 13 other searches with a word as latency do not stop with an error.
+- `annotate --arch` with an unknown core does not say that x86 timings are missing.
+
 ## [0.0.22], 2026-12-29
 
 ### Added
@@ -128,8 +137,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - LSP C and C++ completion offers intrinsics in plain code and mnemonics inside inline `asm` strings and `__asm` blocks or lines; the operand and clobber lists get no suggestions.
 - Asm identity derives the riscv feature set and aarch64 `+all` from llvm-mc, and resolves `endbr64`/`endbr32` by bytes (simdref-llvm-mc 23.1.4.post1).
 - Catalog downloads retry 5xx, 429 and connection errors up to 4 attempts with 2/4/8 s backoff, honouring Retry-After when present.
-
-## [Unreleased]
 
 ## [0.0.16], 2026-11-06
 

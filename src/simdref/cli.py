@@ -1057,7 +1057,7 @@ def _smart_lookup(
     return _run_tui(initial_query=query, initial_preset=preset)
 
 
-def _print_unknown_arch(raw: str, *, bold: bool = False, note: str | None = None) -> None:
+def _print_unknown_arch(raw: str, *, bold: bool = False) -> None:
     """Error lines for an --arch value the core table does not know."""
     from simdref.perf_sources.cores import supported_core_ids
 
@@ -1068,8 +1068,6 @@ def _print_unknown_arch(raw: str, *, bold: bool = False, note: str | None = None
     else:
         err_console.print(f"arch {raw!r} is not in the local catalog.", style="red")
     err_console.print(f"supported cores: {', '.join(supported_core_ids())}", style="yellow")
-    if note:
-        err_console.print(note, style="dim")
 
 
 def _print_non_interactive_summary(
@@ -1295,11 +1293,7 @@ def annotate(
 
         core = core_for(arch)
         if core is None:
-            _print_unknown_arch(
-                arch,
-                bold=True,
-                note="x86 (Skylake/Sapphire Rapids/Zen) perf ingest is tracked as a separate issue.",
-            )
+            _print_unknown_arch(arch, bold=True)
             raise typer.Exit(code=1)
         requested = arch
         arch = core.canonical_id

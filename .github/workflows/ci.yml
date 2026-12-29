@@ -65,8 +65,7 @@ jobs:
       # zero chance of a stale cache masking a schema or ingestion
       # regression.
       - name: Install LLVM toolchain
-        # One LLVM version across the org: llvmorg-23.1.4 (tested version).
-        # 23 is now the stable line on apt.llvm.org.
+        # Installs the latest LLVM 23 of apt.llvm.org.
         run: |
           wget -q --tries=3 --retry-connrefused --waitretry=30 -O /tmp/llvm.sh https://apt.llvm.org/llvm.sh
           chmod +x /tmp/llvm.sh
