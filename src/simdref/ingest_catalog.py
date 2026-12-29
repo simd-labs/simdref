@@ -19,7 +19,6 @@ from simdref.catkey import (
     build_key,
     normalize_isa as _normalize_isa,
     parse_key,
-    substitute_placeholders,
 )
 from simdref.cuda import (
     append_linked_ptx_docs,
@@ -30,6 +29,7 @@ from simdref.cuda import (
 from simdref.cuda_docs import parse_docs_bundle
 from simdref.display import strip_instruction_decorators, strip_leading_tags
 from simdref.htmltext import squeeze, strip_html, tidy, unwrap_anchors
+from simdref.ingest_arm_forms import matching_forms
 from simdref.ingest_pdf import find_pdf_source_path, load_or_parse_pdf_source, merge_pdf_enrichment
 from simdref.ingest_sources import (
     fetch_arm_a64_data,
@@ -1348,17 +1348,19 @@ def _resolve_instruction_ref(
         matched = by_iform.get((ref_arch, xed.casefold()), [])
         if matched:
             resolution = "xed"
+    if ref_arch == "arm" and name and form:
+        # AARCHMRS has one row for SMULL and SMULL2, and one for BFMLALB and BFMLALT.
+        base = name[:-1] if name.endswith(("2", "B", "T")) else name
+        for row_name in (name, base):
+            rows = by_mnemonic.get((ref_arch, row_name.casefold()), [])
+            matched = matching_forms(rows, form, intrinsic.signature)
+            if matched:
+                resolution = "key"
+                break
     if not matched and name and form:
         key_candidates = [(build_key(name, form) or name).casefold()]
         if ref_arch == "riscv":
             key_candidates.insert(0, form.casefold())
-        if ref_arch == "arm":
-            # Arm vendor refs name register roles (Vd/Vn/Vm); the AARCHMRS
-            # records store the instantiated registers (v0/v1/v2). Try the
-            # instantiated key so a vector ref resolves to its own form.
-            instantiated = (build_key(name, substitute_placeholders(form)) or name).casefold()
-            if instantiated not in key_candidates:
-                key_candidates.insert(0, instantiated)
         for candidate_key in key_candidates:
             matched = by_key.get((ref_arch, candidate_key), [])
             if matched:
