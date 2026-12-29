@@ -675,7 +675,16 @@ def _section_rows(body: str, section_id: str, title: str = "") -> list[dict[str,
     syntax_texts = _syntax_blocks(body)
     if not syntax_texts:
         return []
-    entries = [entry for text in syntax_texts for entry in _parse_syntax(text)]
+    entries = []
+    for template, sets in (entry for text in syntax_texts for entry in _parse_syntax(text)):
+        # "vop.dtype a, b;" with "vop = { vadd, vsub }" writes two instructions.
+        head = template.partition(".")[0]
+        names = [name for name in sets.get(head, []) if name in ops]
+        for name in names:
+            own = {key: values for key, values in sets.items() if key != head}
+            entries.append((template.replace(head, name, 1), own))
+        if not names:
+            entries.append((template, sets))
     if not entries:
         return []
     versions = _ptx_versions(_notes_prose(body, _RUBRIC_PTX_NOTES))

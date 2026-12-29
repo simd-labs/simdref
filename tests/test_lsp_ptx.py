@@ -281,7 +281,7 @@ MATCH_CASES = (
     ("add.s32 %r1, %r2, %r3;\n", "add", "#integer-arithmetic-instructions-add"),
     (
         "vadd.u32.s32.sat %r1, %r2, %r3;\n",
-        "vop.dtype.atype.btype",
+        "vadd",
         "#scalar-video-instructions-vadd-vsub-vabsdiff-vmin-vmax",
     ),
 )

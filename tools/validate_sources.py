@@ -33,11 +33,13 @@ from simdref.ingest_catalog import (
     link_records,
     unwrap_intel_payload,
 )
+from simdref.ptx import _heading, _heading_parts, _next_section, _syntax_blocks, derive_rows
 from simdref.riscv import _NO_SYNOPSIS
 from simdref.ingest_sources import (
     fetch_arm_a64_data,
     fetch_arm_acle_data,
     fetch_intel_data,
+    fetch_ptx_isa_data,
     fetch_riscv_rvv_intrinsics_data,
     fetch_riscv_unified_db_data,
     fetch_uops_xml,
@@ -885,6 +887,29 @@ def validate_riscv_semantics_and_coverage() -> tuple[int, int]:
     return len(instructions), failures
 
 
+def validate_ptx_instruction_names() -> tuple[int, int]:
+    """Each name in the heading of a PTX instruction section has a row."""
+    text, _version = fetch_ptx_isa_data()
+    rows = [f"{row['mnemonic']}." for row in derive_rows(text)]
+    checked = 0
+    failures = 0
+    pos = 0
+    while (section := _next_section(text, pos)) is not None:
+        start, end, section_id = section
+        pos = start + 1
+        syntax = _syntax_blocks(text[start:end])
+        if "instructions-" not in section_id or not syntax:
+            continue
+        heading = _heading(text[start:end])
+        for name in (_heading_parts(heading) or ("", [heading]))[1]:
+            checked += 1
+            if not any(row.startswith(f"{name}.") for row in rows):
+                failures += 1
+                print(f"FAIL ptx: no row for {name} ({section_id})\n{syntax[0]}")
+    print(f"validated PTX instruction names: checked={checked} failures={failures}")
+    return checked, failures
+
+
 def _load_sdm_descriptions() -> dict[str, dict[str, Any]] | None:
     pdf_path = find_pdf_source_path("intel-sdm")
     if pdf_path is not None and pdf_path.exists():
@@ -1107,6 +1132,7 @@ def main() -> int:
         validate_riscv_instructions(),
         validate_riscv_intrinsic_links(),
         validate_riscv_semantics_and_coverage(),
+        validate_ptx_instruction_names(),
         validate_x86_intrinsic_links(),
         validate_x86_sdm_semantics(require_sdm=args.require_sdm),
         validate_x86_sdm_coverage(require_sdm=args.require_sdm),

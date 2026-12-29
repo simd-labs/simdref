@@ -574,7 +574,7 @@ def test_pick_spelling_resolves_concrete_spellings(match_records):
         (
             "vadd.u32.s32.sat",
             "%r1, %r2, %r3",
-            "vop.dtype.atype.btype",
+            "vadd",
             PTX + "#scalar-video-instructions-vadd-vsub-vabsdiff-vmin-vmax",
         ),
     ]
@@ -585,6 +585,13 @@ def test_pick_spelling_resolves_concrete_spellings(match_records):
         assert pick.metadata["url"] == url
     # A part no template line's vocabulary accepts names no row.
     assert pick_spelling(match_records, "add.z32", "%r1, %r2, %r3") is None
+
+
+def test_a_placeholder_for_names_gives_one_row_per_instruction(match_records):
+    video = [r for r in match_records if "#scalar-video" in r.metadata["url"]]
+    assert [r.mnemonic for r in video] == ["vadd", "vsub", "vabsdiff", "vmin", "vmax"]
+    assert video[0].description["Syntax"] == "vadd.dtype.atype.btype{.sat}  d, a{.asel}, b{.bsel};"
+    assert "vop" not in video[0].metadata["qualifiers"]
 
 
 def test_prose_reads_html_entities():

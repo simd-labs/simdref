@@ -112,7 +112,7 @@ def build_match_catalog() -> Catalog:
     """The fixture catalog plus the PTX match-sample rows.
 
     The match sample keeps the real doc's colliding ``add`` sections and
-    the ``ld`` / ``ld.global.nc`` / ``vop`` rows that a concrete spelling
+    the ``ld`` / ``ld.global.nc`` / ``vadd`` rows that a concrete spelling
     must resolve to the section documenting it.
     """
     catalog = build_fixture_catalog()
