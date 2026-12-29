@@ -1453,7 +1453,7 @@ requires-dist = [
     { name = "pyyaml", specifier = ">=6.0.3,<7" },
     { name = "rapidfuzz", specifier = ">=3.14.6,<5" },
     { name = "rich", specifier = ">=15.0.0,<16" },
-    { name = "simdref-llvm-mc", marker = "(platform_machine == 'arm64' and sys_platform == 'darwin') or (platform_machine == 'x86_64' and sys_platform == 'darwin') or (platform_machine == 'aarch64' and sys_platform == 'linux') or (platform_machine == 'x86_64' and sys_platform == 'linux') or (platform_machine == 'AMD64' and sys_platform == 'win32')", specifier = "==23.1.4.post1" },
+    { name = "simdref-llvm-mc", marker = "(platform_machine == 'arm64' and sys_platform == 'darwin') or (platform_machine == 'x86_64' and sys_platform == 'darwin') or (platform_machine == 'aarch64' and sys_platform == 'linux') or (platform_machine == 'x86_64' and sys_platform == 'linux') or (platform_machine == 'AMD64' and sys_platform == 'win32')", specifier = "==23.1.8" },
     { name = "textual", specifier = ">=8.2.8,<9" },
     { name = "typer", specifier = ">=0.27.3,<1" },
 ]
@@ -1461,16 +1461,16 @@ provides-extras = ["ingest"]
 
 [[package]]
 name = "simdref-llvm-mc"
-version = "23.1.4.post1"
+version = "23.1.8"
 source = { registry = "https://pypi.org/simple" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/95/35/803be32cdcd2996f22a0a562df1f8889f6a70b71a526865fd934417c1dc6/simdref_llvm_mc-23.1.4.post1-py3-none-macosx_10_13_x86_64.whl", hash = "sha256:eacdaa00abfc8dfbfa732b956079c976eae8634a4a85601f26093a098dfd4ed8", size = 3915794, upload-time = "2026-11-07T20:43:26.082Z" },
-    { url = "https://files.pythonhosted.org/packages/d5/d0/309dd0fa617b5c2940f44645922b32a6e71f299f9f96cf4579ac5d9263f0/simdref_llvm_mc-23.1.4.post1-py3-none-macosx_11_0_arm64.whl", hash = "sha256:f995c481905f217003e6119e48264dfaca40db1ebfcf0f5b7d141fdf962d28fa", size = 3944984, upload-time = "2026-11-07T20:43:28.208Z" },
-    { url = "https://files.pythonhosted.org/packages/96/0e/ec61b6125e23cbdd660bd47f4007cf8135a4e26b61cff307a1a3de183051/simdref_llvm_mc-23.1.4.post1-py3-none-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:dc147c4f3f6af5ec6b10838c0c7839739f5ea11f27aaa6a4b50c8542bb4689e3", size = 4656731, upload-time = "2026-11-07T20:43:30.104Z" },
-    { url = "https://files.pythonhosted.org/packages/b4/7c/ca23505da47eeb6ab2f1a8808cd3285cdd1c16a8af9d9f558eeabd115b14/simdref_llvm_mc-23.1.4.post1-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:50579fba22567603aea29f3971096d7503c480de4fb8f394808001a531fddec6", size = 4736233, upload-time = "2026-11-07T20:43:31.925Z" },
-    { url = "https://files.pythonhosted.org/packages/86/6a/ce22764feeab679ca2047a7571bb2a5cc5ff73711e53b2c33048930b8f20/simdref_llvm_mc-23.1.4.post1-py3-none-musllinux_1_2_aarch64.whl", hash = "sha256:9e075e256b9fb7c7ab53e92df3de6c40e36bddd6171db8784c682f7d0cc19af4", size = 4896717, upload-time = "2026-11-07T20:43:33.743Z" },
-    { url = "https://files.pythonhosted.org/packages/c2/1f/94c79ffda030401893c98880f2ef10bebcbb9e59239050ec7dbc4b9495a0/simdref_llvm_mc-23.1.4.post1-py3-none-musllinux_1_2_x86_64.whl", hash = "sha256:7315e381e1c3cd510f1aba4d7d6e61615d8c928a16a561ba44bddc83f9e8f56f", size = 4962945, upload-time = "2026-11-07T20:43:36.081Z" },
-    { url = "https://files.pythonhosted.org/packages/8f/e6/5bbd2026c1ec1d5c46e0e0a794ff8e7b44429770bf8a634458488a42cdf5/simdref_llvm_mc-23.1.4.post1-py3-none-win_amd64.whl", hash = "sha256:cd407bc3420b40112d373cdd05db62c1aab00ceeede27cc83aa73b939297ac51", size = 4419580, upload-time = "2026-11-07T20:43:37.775Z" },
+    { url = "https://files.pythonhosted.org/packages/37/3a/d80cb211ec1cd030fc9c58f468ab5b7f4fc31de295725fae8c9669e2a4fd/simdref_llvm_mc-23.1.8-py3-none-macosx_10_13_x86_64.whl", hash = "sha256:a78e58cdc0fd1e6bdf5745e6cddb33a34e7aa1100cb7cd39c2aa1ed9c19e9e03", size = 3915679, upload-time = "2026-12-29T14:20:24.888Z" },
+    { url = "https://files.pythonhosted.org/packages/e2/19/09797d1e23b8045e88bdcfaf698221d583c0253e4077df9e2e0eabe5adcc/simdref_llvm_mc-23.1.8-py3-none-macosx_11_0_arm64.whl", hash = "sha256:12786f9ab068fdc1cce886fa79ccee232e10585ac41b5a917ceccb27ec54996b", size = 3944869, upload-time = "2026-12-29T14:20:26.785Z" },
+    { url = "https://files.pythonhosted.org/packages/13/92/d0b998cedb989ff02f20ddc8134d9e11174d7ecf70d8c00a02cf9a1b7adb/simdref_llvm_mc-23.1.8-py3-none-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:eb6a8335fe65b1493460c6df4874c1be8676b49ceeef1a47bab1891f24dd5f73", size = 4657438, upload-time = "2026-12-29T14:20:28.378Z" },
+    { url = "https://files.pythonhosted.org/packages/50/9c/99f49f0062858b287ce1b7ad3b2857e09264903e8a44da3b897db16c5153/simdref_llvm_mc-23.1.8-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:9af4da1f45e6765d98ea12bc51853213462a2ad685dfdd4f7822c8d307e99cbd", size = 4737310, upload-time = "2026-12-29T14:20:29.749Z" },
+    { url = "https://files.pythonhosted.org/packages/a6/a5/783fa7d6332e743198f1a764e01bb3464da78c173d061594ab986d4f9770/simdref_llvm_mc-23.1.8-py3-none-musllinux_1_2_aarch64.whl", hash = "sha256:e03f763f1942ac5f9ed74b84ae3ed33ef87ee94fd58d0059beec3cb378281762", size = 4897086, upload-time = "2026-12-29T14:20:31.274Z" },
+    { url = "https://files.pythonhosted.org/packages/a1/c3/e4662d306d4e1b5e389361436c9ddc2e6e646ca03fe959d813a91e5ed426/simdref_llvm_mc-23.1.8-py3-none-musllinux_1_2_x86_64.whl", hash = "sha256:0614933c290f9b939ef0f8e292fb7b6923fd02ed3e47cc055b9763fad72fb829", size = 4963858, upload-time = "2026-12-29T14:20:33.149Z" },
+    { url = "https://files.pythonhosted.org/packages/03/9a/4d5b7776bf3af74f14fef9a83fc15b035be9316a6e2b1393fb23c68fc4c1/simdref_llvm_mc-23.1.8-py3-none-win_amd64.whl", hash = "sha256:0ec64350803a4041f4195e7f485256c271b32e413c83b859181db8e7282ee74d", size = 4444045, upload-time = "2026-12-29T14:20:34.669Z" },
 ]
 
 [[package]]

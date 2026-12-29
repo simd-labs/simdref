@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - AArch64 and RISC-V rows have the timing of their own form. When the element sizes of one form differ, the row shows a range such as `lat=10.0-15.0c`. The new timing is in the next release catalog, after `isa update`.
 - `annotate` is about 1.3 times as fast on x86 files of 1e5 lines.
 - `isa build` needs LLVM 21 or later.
+- The bundled assembler is LLVM 23.1.8, up from 23.1.4.
 
 ### Fixed
 
