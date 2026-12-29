@@ -81,6 +81,15 @@ def detect_llvm_mca_version(executable: str = "llvm-mca") -> LLVMMcaVersion:
     raise LLVMMcaUnavailable(f"could not parse version from {executable} --version")
 
 
+# LLVM prints the unknown latency -1 as an unsigned 32-bit number.
+_UNKNOWN_LATENCY = 0xFFFFFFFF
+
+
+def latency_text(latency: Any) -> str:
+    """The ``Latency`` field of llvm-mca as text, empty when the model has none."""
+    return "" if latency is None or latency == _UNKNOWN_LATENCY else str(latency)
+
+
 def parse_llvm_mca_json(
     payload: dict[str, Any],
     *,
@@ -125,7 +134,7 @@ def parse_llvm_mca_json(
         source_kind="modeled",
         source_version=mca_version,
         architecture=perf_architecture(core.architecture),
-        latency=str(latency) if latency is not None else "",
+        latency=latency_text(latency),
         cpi=cpi,
         applies_to="mnemonic",
         citation_url=LLVM_MCA_CITATION,

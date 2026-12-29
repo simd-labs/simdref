@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import shutil
 import unittest
+from dataclasses import replace
 from unittest import mock
 
 from simdref.models import InstructionRecord
@@ -242,6 +243,20 @@ class LLVMSchedulingTests(unittest.TestCase):
         self.assertEqual(fadd.core, "neoverse-n1")
         self.assertEqual(fadd.source_kind, "modeled")
         self.assertEqual(fadd.architecture, "arm")
+
+    def test_unknown_latency_is_no_number(self):
+        # LLVM gives the latency -1 to mrs on apple-m1 and prints it unsigned.
+        info = {"Latency": 4294967295, "RThroughput": 0.25}
+        payload = {"CodeRegions": [{"InstructionInfoView": {"InstructionList": [info]}}]}
+        row = self._rows(payload, ["\tmrs\tx0, NZCV"])[0]
+        self.assertEqual((row.latency, row.cpi), ("", "0.25"))
+        self.assertNotIn("latencies", row.as_arch_details_entry())
+        known = replace(row, latency="2")
+        self.assertEqual(llvm_scheduling._span([known, row]).latency, "")
+        compressed = parse_llvm_mca_json(
+            payload, core=self._core(), mnemonic="mrs", mca_version="23"
+        )
+        self.assertEqual(compressed.latency, "")
 
     def test_rows_by_asm_populates_uops_ports_and_kind(self):
         payload = {

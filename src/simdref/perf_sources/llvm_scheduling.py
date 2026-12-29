@@ -26,6 +26,7 @@ from simdref.perf_sources.llvm_mca import (
     LLVMMcaError,
     LLVMMcaUnavailable,
     cpu_flags,
+    latency_text,
     mca_command,
 )
 from simdref.perf_sources.merge import PerfRow, fmt_cycles
@@ -329,7 +330,6 @@ def _rows_by_asm(
     for idx, (asm, info) in enumerate(
         zip(region.get("Instructions") or [], info_list, strict=True)
     ):
-        latency = info.get("Latency")
         rthroughput = info.get("RThroughput")
         cpi = ""
         if isinstance(rthroughput, (int, float)):
@@ -352,7 +352,7 @@ def _rows_by_asm(
             source_kind="modeled",
             source_version=mca_version,
             architecture=perf_architecture(core.architecture),
-            latency=str(latency) if latency is not None else "",
+            latency=latency_text(info.get("Latency")),
             cpi=cpi,
             applies_to="form",
             citation_url=LLVM_MCA_CITATION,
@@ -368,6 +368,8 @@ def _span(rows: list[PerfRow]) -> PerfRow:
     """
 
     def span(values: list[str]) -> str:
+        if "" in values:
+            return ""
         low, high = min(values, key=float), max(values, key=float)
         return low if low == high else f"{low}-{high}"
 
