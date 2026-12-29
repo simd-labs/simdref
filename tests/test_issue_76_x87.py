@@ -100,7 +100,7 @@ def test_gate_keeps_the_byte_proven_register_row(monkeypatch, tmp_path, text, in
     monkeypatch.setattr(
         lsp,
         "_identity_batch",
-        lambda texts, vote, syntax, byte_cols, catalog, mtime_ns: (slot,) * len(texts),
+        lambda texts, family, byte_cols, catalog, mtime_ns: (slot,) * len(texts),
     )
     conn = open_db(tmp_path / "catalog.db")
     try:

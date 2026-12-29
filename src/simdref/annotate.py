@@ -20,6 +20,7 @@ from typing import Any, Iterable, Iterator
 from simdref import perf
 from simdref.arm_instructions import _CONDITION_CODES
 from simdref.asm_identity import isa_by_acceptance
+from simdref.asmline import line_spans, split_comment
 from simdref.catkey import (
     IMMEDIATE_ACCEPT,
     ISA_FAMILY,
@@ -410,7 +411,7 @@ def _objdump_records(lines: list[str]) -> dict[int, _ObjdumpRecord]:
                     records[last] = (a0, b0, rest0, b0.hex(" "))
             continue
         rest = text[starts[n] :].rstrip()
-        if not _is_instr_head(_strip_prefix_tokens(_split_comment(rest)[0])):
+        if not _is_instr_head(_strip_prefix_tokens(split_comment(rest)[0])):
             last = None  # data (".word"), "(bad)", "...": no instruction
             continue
         word = n == 1 and len(run[0]) > 2
@@ -439,24 +440,14 @@ def _parse_objdump_instr(line: str) -> tuple[int | None, str, str | None] | None
     return None if rec is None else (rec[0], rec[2], rec[3])
 
 
-def _split_comment(text: str) -> tuple[str, str]:
-    """Split a trailing ``#`` or ``//`` comment off; returns (head, comment)."""
-    # "#1" and "#:lo12:x" are AArch64 immediates. An x86 compiler writes the
-    # source position "#12.5" after the last operand, where no comma precedes it.
-    match = re.search(r"//|#(?!-?[0-9:])|(?<=[^,\s])\s+#(?=[0-9]+\.[0-9])", text)
-    cut = match.end() - len(match[0].lstrip()) if match else len(text)
-    return text[:cut], text[cut:]
-
-
-# A ";" outside a string and not the character constant ';'.
-_STATEMENT_END = re.compile(r"""(?<!');(?=(?:[^"]*"[^"]*")*[^"]*$)""")
 _STATEMENT_LEAD = re.compile(r"""\s*(?:(?:[\w.$@]+|"[^"]*"):(?!:)|/\*.*?\*/)""")
 
 
 def _statements(line: str) -> list[str]:
     """The statements of a plain asm line, without comments and leading labels."""
     out: list[str] = []
-    for part in _STATEMENT_END.split(_split_comment(line)[0]):
+    for start, end in line_spans(line):
+        part = line[start:end]
         while lead := _STATEMENT_LEAD.match(part):
             part = part[lead.end() :]
         part = part.strip()
@@ -490,7 +481,7 @@ def _asm_line(stripped: str, obj: _ObjdumpRecord | None, track_positions: bool) 
     # "c:") otherwise reads as a label name (issue #61).
     if obj is not None:
         address, _bytes, rest, _hex = obj
-        head, comment = _split_comment(rest)
+        head, comment = split_comment(rest)
         m = _instr_head(_strip_prefix_tokens(head))
         if m:
             return AsmLine(
@@ -512,7 +503,7 @@ def _asm_line(stripped: str, obj: _ObjdumpRecord | None, track_positions: bool) 
     if _is_label(stripped):
         return AsmLine(LineKind.LABEL, stripped)
 
-    head, comment = _split_comment(stripped)
+    head, comment = split_comment(stripped)
     indent = head[: len(head) - len(head.lstrip())]
     m = _instr_head(indent + _strip_prefix_tokens(head))
     if not m:
@@ -1917,7 +1908,7 @@ def annotate_stream(
         obj = records.get(index)
         parsed = _asm_line(line, obj, in_listing)
         if parsed.kind == LineKind.INSTRUCTION and obj is not None:
-            texts = [_split_comment(obj[2])[0]]
+            texts = [split_comment(obj[2])[0]]
         elif in_listing or obj is not None or line.lstrip().startswith(("#", "//", ";")):
             continue
         else:

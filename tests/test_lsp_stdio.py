@@ -1509,6 +1509,27 @@ class LspIntelGasTests(unittest.TestCase):
         self.assertIn("RET_NEAR", server.hover(ASM_URI, 1, 2)["contents"]["value"])
         self.assertNotIn("Return from subroutine.", [h["label"] for h in server.hints(ASM_URI)])
 
+    def test_compiler_directives_do_not_change_the_rows(self):
+        # ".file 2" is an error on its own and ".option rvc" compresses "add".
+        server = _Server(CATALOG)
+        self.addCleanup(server.stop)
+        server.start()
+        arm = '\t.file 2 "a.h"\n\tcmp\tx2, x3\n\tbeq\t.L1\n\tbcs\t.L1\n'
+        riscv = "\t.option rvc\n\tadd\ta0, a0, a1\n\tcall\tsqrt\n\tret\n"
+        for uri, text, titles in (
+            ("file:///tmp/arm.s", arm, ["CMP", "B.EQ", "B.CS"]),
+            ("file:///tmp/riscv.s", riscv, ["add", None, "jalr"]),
+        ):
+            server.open(uri, "", text)
+            for line, title in enumerate(titles, 1):
+                hover = server.hover(uri, line, 2)
+                if title is None:
+                    self.assertIsNone(hover, text)
+                else:
+                    fence = hover["contents"]["value"].splitlines()[1]
+                    self.assertTrue(fence.startswith(title), fence)
+        self.assertEqual([h["position"]["line"] for h in server.hints(uri)], [1, 3])
+
 
 @unittest.skipUnless(CATALOG.is_file(), "needs isa update catalog")
 class LspProtocolTests(unittest.TestCase):

@@ -1,5 +1,8 @@
 """asmline.py: the shared assembly-text scanners."""
 
+import pytest
+
+from simdref import asmline
 from simdref.asmline import (
     c_asm_literals,
     cut_asm_comment,
@@ -59,6 +62,25 @@ def test_cut_asm_comment_keeps_a_hash_immediate():
 def test_cut_semicolon_keeps_a_gas_semicolon_out():
     assert cut_semicolon("mov rax, rbx; add rcx, 1") == "mov rax, rbx"
     assert cut_semicolon("mov rax, rbx") == "mov rax, rbx"
+
+
+@pytest.mark.parametrize(
+    ("line", "statements", "comment"),
+    [
+        ("nop; ret # a; b", ["nop", " ret "], "# a; b"),
+        (r'.asciz "a; b # c // d \"q\""; nop', [r'.asciz "a; b # c // d \"q\""', " nop"], ""),
+        ("cmpb $';', %al; ret", ["cmpb $';', %al", " ret"], ""),
+        ("nop /* a; # b */; ret", ["nop /* a; # b */", " ret"], ""),
+        ("mov x0, #1 // n", ["mov x0, #1 "], "// n"),
+        ("add x0, x0, #:lo12:a;ret", ["add x0, x0, #:lo12:a", "ret"], ""),
+        ("vzeroupper   #12.5", ["vzeroupper   "], "#12.5"),
+        ("fmov d0, #12.5", ["fmov d0, #12.5"], ""),
+        ('.ascii "open; # x', ['.ascii "open', " "], "# x"),
+    ],
+)
+def test_line_spans_and_comment(line, statements, comment):
+    assert [line[low:high] for low, high in asmline.line_spans(line)] == statements
+    assert asmline.split_comment(line)[1] == comment
 
 
 def test_statement_spans_split_at_semicolon_and_escaped_newline():

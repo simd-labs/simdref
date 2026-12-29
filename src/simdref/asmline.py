@@ -127,6 +127,56 @@ def cut_semicolon(line: str) -> str:
     return line.partition(";")[0]
 
 
+def _hash_is_comment(line: str, index: int) -> bool:
+    # "#1" and "#:lo12:x" are AArch64 immediates. An x86 compiler writes the
+    # source position "#12.5" after the last operand, where no comma precedes it.
+    rest = line[index + 1 :]
+    if not rest.removeprefix("-").startswith(tuple("0123456789:")):
+        return True
+    before = line[:index].rstrip()
+    row, dot, column = rest.partition(".")
+    position = bool(dot) and row.isdigit() and column[:1].isdigit()
+    return position and before != line[:index] and before[-1:] not in ("", ",")
+
+
+def _marks(line: str) -> tuple[list[int], int]:
+    """The ";" that end a statement and the start of the trailing comment.
+
+    A string, a character constant and a block comment hold plain text.
+    """
+    ends: list[int] = []
+    if not any(mark in line for mark in (";", "#", "//")):
+        return ends, len(line)
+    index = 0
+    while index < len(line):
+        after = None
+        if line[index] == '"':
+            after = _string_end(line, index)
+        elif line[index] == "'" and line[index + 2 : index + 3] == "'":
+            after = index + 3
+        elif line.startswith("/*", index):
+            close = line.find("*/", index + 2)
+            after = None if close == -1 else close + 2
+        elif line.startswith("//", index) or line[index] == "#" and _hash_is_comment(line, index):
+            break
+        elif line[index] == ";" and line[index - 1 : index] != "'":
+            ends.append(index)
+        index = after or index + 1
+    return ends, index
+
+
+def split_comment(text: str) -> tuple[str, str]:
+    """Split a trailing ``#`` or ``//`` comment off; returns (head, comment)."""
+    cut = _marks(text)[1]
+    return text[:cut], text[cut:]
+
+
+def line_spans(line: str) -> list[tuple[int, int]]:
+    """The spans of the statements of a plain asm line, without the comment."""
+    ends, cut = _marks(line)
+    return list(zip([0, *(end + 1 for end in ends)], [*ends, cut]))
+
+
 def statement_spans(body: str) -> list[tuple[int, int]]:
     """(start, end) of each statement in an asm-string body.
 

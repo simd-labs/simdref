@@ -1090,8 +1090,7 @@ NO_CATALOG_ROW = "?:no-catalog-row"
 @functools.lru_cache(maxsize=32)
 def _identity_batch(
     texts: tuple[str, ...],
-    intel: bool,
-    syntax: bool,
+    fallback_family: str | None,
     byte_cols: tuple[str | None, ...],
     catalog: str,
     mtime_ns: int,
@@ -1099,10 +1098,6 @@ def _identity_batch(
     from simdref.asm_identity import ToolUnavailableError, identify_lines
 
     slots: list[str | None] = [None] * len(texts)
-    # The document vote only names the family whose assembler to try for
-    # lines no per-line acceptance answer exists for. No line is dropped.
-    picked = _document_arch(texts, intel, syntax)
-    fallback_family = catkey.ISA_FAMILY.get(picked[0]) if picked is not None else None
     try:
         results = identify_lines(
             list(zip(texts, byte_cols)),
@@ -1152,13 +1147,17 @@ def _mnemonic_has_rows(conn, text: str, semicolon_is_comment: bool) -> bool:
     )
 
 
-def _exact_key_beats_identity(conn, text: str, intel: bool, slot: str) -> bool:
+def _exact_key_beats_identity(
+    conn, text: str, intel: bool, slot: str, family: str | None = None
+) -> bool:
     """Whether the line keeps its exact catalog key over the byte-identity row.
 
     A line with no architecture vote and an exact key keeps that key when the
     bytes prove no row in the key's family (issue #60: "mulw sym" hovers the
     RISC-V key "mulw", never the x86 MUL its AT&T suffix spelling assembles
-    to). A decided line keeps its byte row: there the bytes name the form.
+    to). A decided line keeps its byte row: there the bytes name the form. A
+    key outside the ``family`` of the document never wins: "beq .L1" in an
+    AArch64 file is not the RISC-V row "beq".
     """
     parsed = _mnemonic_from_asm_line(text, intel)
     if not parsed:
@@ -1166,7 +1165,7 @@ def _exact_key_beats_identity(conn, text: str, intel: bool, slot: str) -> bool:
     if _classify_line(parsed[2], intel)[0]:
         return False
     exact = load_instruction_from_db(conn, parsed[0])
-    if exact is None:
+    if exact is None or family not in (None, exact.architecture):
         return False
     if slot == NO_CATALOG_ROW:
         return True
@@ -1201,7 +1200,11 @@ def identity_keys(
     """
     if not texts:
         return []
-    items = tuple(texts)
+    from simdref.asm_identity import _classify_line as line_kind
+
+    # Only instructions reach the assembler. A directive changes how it reads the
+    # rest: ".option rvc" compresses, and ".file 2" is an error on its own.
+    items = tuple("" if line_kind(text) == "directive" else text for text in texts)
     per_line = intel is None
     if intel is None:
         joined = "\n".join(items)
@@ -1209,11 +1212,13 @@ def identity_keys(
         vote = False
     else:
         vote = bool(intel)
-    if arch_out is not None:
+    # The document vote names the family whose assembler to try for lines no
+    # per-line acceptance answer exists for. No line is dropped.
+    picked = _document_arch(items, vote, bool(intel))
+    family = catkey.ISA_FAMILY[picked[0]] if picked is not None else None
+    if arch_out is not None and family is not None:
         # The doc arch feeds the fallback matcher when byte identity cannot run.
-        picked = _document_arch(items, vote, bool(intel))
-        if picked is not None:
-            arch_out.append(catkey.ISA_FAMILY.get(picked[0], picked[0]))
+        arch_out.append(family)
     try:
         row = conn.execute("PRAGMA database_list").fetchone()
     except (sqlite3.Error, AttributeError):
@@ -1230,7 +1235,7 @@ def identity_keys(
     byte_cols = tuple(byte_columns) if byte_columns is not None else (None,) * len(items)
     if len(byte_cols) != len(items):
         byte_cols = (None,) * len(items)
-    slots = list(_identity_batch(items, vote, bool(intel), byte_cols, catalog, mtime_ns))
+    slots = list(_identity_batch(items, family, byte_cols, catalog, mtime_ns))
     out: list[str | None] = []
     # The gate is deterministic per (text, slot): a repeated line reuses the
     # first answer instead of re-running the matcher and the catalog read
@@ -1243,7 +1248,7 @@ def identity_keys(
             line_intel = "%" not in text and "$" not in text if per_line else bool(intel)
             if slot == NO_CATALOG_ROW and not _mnemonic_has_rows(conn, text, line_intel):
                 decided[key] = None
-            elif slot and _exact_key_beats_identity(conn, text, line_intel, slot):
+            elif slot and _exact_key_beats_identity(conn, text, line_intel, slot, family):
                 # The exact key is the only name the line has: the old matcher
                 # answers it and hover and hint agree on the key's row.
                 decided[key] = None
@@ -1258,7 +1263,8 @@ def _resolve_line_form(
 ):
     """The form one asm line names: classify, alias, weak gate, match.
 
-    db is a connection (hover) or a catalog path (hints, cached lookup).
+    db is a connection (hover) or a catalog path (hints, cached lookup). ARCH,
+    the architecture of the document, decides for a line that names none.
     EXACT is the line's own exact-name row for hover's exact-name path; a
     hint passes None and only matches the form on the source line.
     """
@@ -1276,6 +1282,7 @@ def _resolve_line_form(
         rows, _ = lookup(db, mnemonic, PTX_ARCH)
         return _ptx_pick_form(rows, mnemonic, operands)
     line = _classify_line(operands, intel)
+    line = (line[0] or arch or frozenset(), *line[1:])
     # The folded shift/extend suffix makes the classified parts shorter than
     # the parsed comma count; the parts are authoritative for the count
     # checks below.
@@ -1647,27 +1654,14 @@ def _intel_syntax(text: str, language_id: str, uri: str) -> tuple[bool, bool | N
         return True, True
     if ".intel_syntax" in text:
         return True, None
-    # A bare "ret" of an x86 file is x86; a lone "mulw sym" keeps its RISC-V row.
-    # No RISC-V "%hi"-style relocation starts like an x86 register.
-    x86 = any(prefix in text for prefix in ("%r", "%e", "%xmm", "%ymm", "%zmm"))
-    return False, None if x86 else False
+    return False, False
 
 
-def _semicolon_ends_statement(text: str, language_id: str, uri: str) -> bool:
-    """True for GNU syntax. Lines that start with ";" show that it opens a comment."""
-    if ";" not in text or _semicolon_is_comment(language_id, uri):
-        return False
-    if _is_ptx_doc(language_id, uri) or _is_cuda_doc(language_id, uri):
-        return False
-    return not any(line.lstrip()[:1] == ";" for line in text.split("\n"))
-
-
-def _line_spans(line: str) -> list[tuple[int, int]]:
-    """The spans of the statements of a line, split where annotate splits."""
-    from simdref.annotate import _STATEMENT_END, _split_comment  # annotate imports lsp
-
-    ends = list(_STATEMENT_END.finditer(_split_comment(line)[0]))
-    return list(zip([0, *(e.end() for e in ends)], [*(e.start() for e in ends), len(line)]))
+def _statement_limit(text: str, language_id: str, uri: str) -> int | None:
+    """1 when ";" opens a comment, as a line that starts with ";" shows. None in GNU syntax."""
+    if _semicolon_is_comment(language_id, uri):
+        return 1
+    return 1 if any(line.lstrip()[:1] == ";" for line in text.split("\n")) else None
 
 
 def _asm_line_at(text: str, language_id: str, uri: str, offset: int) -> str | None:
@@ -1689,11 +1683,12 @@ def _asm_line_at(text: str, language_id: str, uri: str, offset: int) -> str | No
                 return body[spans[-1][0] :]
         return None
     line = text.split("\n")[text.count("\n", 0, offset)]
-    if _semicolon_ends_statement(text, language_id, uri):
-        column = offset - (text.rfind("\n", 0, offset) + 1)
-        low, high = next(span for span in _line_spans(line) if column <= span[1])
-        return line[low:high]
-    return line
+    if _is_ptx_doc(language_id, uri) or _is_cuda_doc(language_id, uri):
+        return line
+    column = offset - (text.rfind("\n", 0, offset) + 1)
+    spans = asmline.line_spans(line)[: _statement_limit(text, language_id, uri)]
+    low, high = next((span for span in spans if column <= span[1]), spans[-1])
+    return line[low:high]
 
 
 def _offset_at(text: str, line: int, character: int) -> int:
@@ -1831,9 +1826,12 @@ def _asm_candidates(text: str, language_id: str, uri: str) -> list[tuple[int, st
             for low, high in asmline.statement_spans(spaced)
         ]
     lines = list(enumerate(text.split("\n")))
-    if _semicolon_ends_statement(text, language_id, uri):
-        return [(n, line[low:high]) for n, line in lines for low, high in _line_spans(line)]
-    return lines
+    if _is_ptx_doc(language_id, uri) or _is_cuda_doc(language_id, uri):
+        return lines
+    limit = _statement_limit(text, language_id, uri)
+    return [
+        (n, line[low:high]) for n, line in lines for low, high in asmline.line_spans(line)[:limit]
+    ]
 
 
 def _inlay_hints(conn, text: str, language_id: str, uri: str, start: int, end: int) -> list[dict]:
@@ -1848,11 +1846,13 @@ def _inlay_hints(conn, text: str, language_id: str, uri: str, start: int, end: i
     flags = [
         ptx_doc or (cuda_doc and _segment_is_ptx(conn, segment)) for _line, segment in candidates
     ]
+    family: list[str] = []
     host_keys = iter(
         identity_keys(
             [segment for (_line, segment), flag in zip(candidates, flags) if not flag],
             identity_intel,
             conn,
+            arch_out=family,
         )
     )
     keys = [None if flag else next(host_keys) for flag in flags]
@@ -1879,7 +1879,9 @@ def _inlay_hints(conn, text: str, language_id: str, uri: str, start: int, end: i
         else:
             parsed = _mnemonic_from_asm_line(segment, semicolon_is_comment, ptx=ptx)
             label = labels[segment] = (
-                _hint_label(db_path, *parsed, intel=intel, arch=PTX_ARCH if ptx else None)
+                _hint_label(
+                    db_path, *parsed, intel=intel, arch=PTX_ARCH if ptx else frozenset(family)
+                )
                 if parsed
                 else None
             )
@@ -2013,6 +2015,7 @@ def _handle(
         # the whole document. A line holding several asm segments joins
         # its candidates only when exactly one text matches the segment.
         identity_key = None
+        family: list[str] = []
         intel, identity_intel = _intel_syntax(text, language_id, uri)
         if conn and operand_count is not None and segment and not ptx:
             candidates = _asm_candidates(text, language_id, uri)
@@ -2020,6 +2023,7 @@ def _handle(
                 [seg for _line, seg in candidates],
                 identity_intel,
                 conn,
+                arch_out=family,
             )
             wanted = [
                 key
@@ -2036,7 +2040,7 @@ def _handle(
                 operand_text=operand_text,
                 intel=intel,
                 identity_key=identity_key,
-                arch=PTX_ARCH if ptx else None,
+                arch=PTX_ARCH if ptx else frozenset(family),
                 cuda=cuda_doc,
             )
             if conn and word
