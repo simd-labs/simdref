@@ -35,8 +35,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A second run of `annotate --block` replaces the first rows. Before, the rows were added again.
 - `annotate` reads files that are not UTF-8, and U+2028 or a form feed in a comment does not end the line.
 - `annotate` picks the broadcast form for `BCST` operands of Intel-syntax GNU listings.
-- `annotate` shows the loop throughput, as the timing table does. The best CPI in search results is a value of that table: before, 3255 of 18428 instruction forms showed a lower value, such as 0.17 for `ADC (AL, I8)`.
-- The best latency in search results, hover and `isa llm` is a value of the timing table. Before, 7079 of 24615 instruction forms showed a lower value, such as 0 for `BSF`.
+- `annotate` shows the loop throughput, as the timing table does. The best CPI in search results is a value of that table: before, 3260 of 24486 instruction forms showed a lower value, such as 0.17 for `ADC (AL, I8)`.
+- The best latency in search results, hover and `isa llm` is a value of the timing table. Before, 6891 of 24213 instruction forms showed a lower value, such as 0 for `BSF (R64, R64)`.
+- An x86 core shows a vendor timing only for the forms that the core runs, and only for the operands that the source names. Before, one row of a mnemonic reached all its forms: `ADD (R64, M64)` on `ZEN1` had the latency of the register form, and `ZEN3` had timings for AVX-512. 67,731 such timings are gone. 2168 forms, most of them APX, have no timing now.
+- `SLM` shows the Silvermont column of the Intel optimization manual, and `GLM` and `GLP` show the Goldmont column. Before, the two columns were swapped.
+- A memory form does not show the latency of the AMD guide, because the guide leaves out the load.
+- `RDRAND` and 46 other forms do not show a CPI of 9223372036854775808, and no core shows a CPI of 0.
 - `annotate` without `--arch` averages the latency that the timing table shows for each core. Before, it used one operand pair of each core, so `POPCNT (R64, R64)` showed 1.12 cycles, not 2.64.
 - LSP: hover on `_rdrand32_step` and 13 other intrinsics with a word as latency does not stop with an error.
 - `annotate` names the `B.CS` and `B.CC` rows for the GCC spellings `bcs` and `bcc`.

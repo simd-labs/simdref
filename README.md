@@ -150,7 +150,7 @@ Dev commands
 | Arm AARCHMRS (A64)      | Instruction forms and operand tables                 | 4,657 instructions  |
 | riscv-rvv-intrinsic-doc | RVV intrinsics with deterministic instruction refs   | 77,285 intrinsics   |
 | RISC-V unified-db       | Instruction forms, ISA tags, description, operation  | 3,713 instructions  |
-| NVIDIA PTX ISA          | Instruction ops, syntax, qualifiers, versions, sm_XX | 532 instructions    |
+| NVIDIA PTX ISA          | Instruction ops, syntax, qualifiers, versions, sm_XX | 571 instructions    |
 | CUDA intrinsics         | Device intrinsics from clang CUDA headers            | 627 intrinsics      |
 | Intel Guide perf tables | Per-core latency and throughput                      | 9,134 rows          |
 | Intel Optimization Ref. | Latency and throughput tables (volume 2)             | 3,155 rows          |
