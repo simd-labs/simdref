@@ -73,8 +73,17 @@ def _jsonrpc_read() -> dict | None:
     return json.loads(body)
 
 
+def _lsp_text(text: str) -> str:
+    """The document with "\\n" for each LSP line end.
+
+    Only "\\r\\n", "\\r" and "\\n" end a line; str.splitlines also splits at form
+    feeds and U+2028. Columns count per line, so no position moves.
+    """
+    return text.replace("\r\n", "\n").replace("\r", "\n")
+
+
 def _word_at(text: str, line: int, character: int) -> str | None:
-    lines = text.splitlines()
+    lines = text.split("\n")
     if line >= len(lines):
         return None
     current = lines[line]
@@ -96,7 +105,7 @@ def _utf16_column(line: str, index: int) -> int:
 
 
 def _line_prefix(text: str, line: int, character: int) -> str:
-    lines = text.splitlines()
+    lines = text.split("\n")
     if line >= len(lines):
         return ""
     current = lines[line][: _code_point_index(lines[line], character)]
@@ -1541,7 +1550,7 @@ def _completion_items(
         if trigger_char == "." and not is_ptx:
             return []
         lines = text.split("\n")
-        source_line = lines[line].rstrip("\r") if line < len(lines) else ""
+        source_line = lines[line] if line < len(lines) else ""
         before = source_line[: _code_point_index(source_line, character)]
         cut = _objdump_mnemonic_column(source_line)
         if cut is not None:
@@ -1753,12 +1762,12 @@ def _asm_candidates(text: str, language_id: str, uri: str) -> list[tuple[int, st
             for spaced in (body.replace("\\t", " "),)
             for low, high in asmline.statement_spans(spaced)
         ]
-    return list(enumerate(line.rstrip("\r") for line in text.split("\n")))
+    return list(enumerate(text.split("\n")))
 
 
 def _inlay_hints(conn, text: str, language_id: str, uri: str, start: int, end: int) -> list[dict]:
     db_path = conn.execute("PRAGMA database_list").fetchone()[2]
-    source_lines = [line.rstrip("\r") for line in text.split("\n")]
+    source_lines = text.split("\n")
     semicolon_is_comment = _semicolon_is_comment(language_id, uri)
     ptx_doc = _is_ptx_doc(language_id, uri)
     cuda_doc = _is_cuda_doc(language_id, uri)
@@ -1895,11 +1904,12 @@ def main() -> int:
             return 0
         elif method == "textDocument/didOpen":
             doc = message["params"]["textDocument"]
-            session.documents[doc["uri"]] = doc["text"]
+            session.documents[doc["uri"]] = _lsp_text(doc["text"])
             session.languages[doc["uri"]] = doc.get("languageId", "")
         elif method == "textDocument/didChange":
             params = message["params"]
-            session.documents[params["textDocument"]["uri"]] = params["contentChanges"][-1]["text"]
+            text = params["contentChanges"][-1]["text"]
+            session.documents[params["textDocument"]["uri"]] = _lsp_text(text)
         elif method == "textDocument/didClose":
             uri = message["params"]["textDocument"]["uri"]
             session.documents.pop(uri, None)
@@ -1956,7 +1966,7 @@ def main() -> int:
                 wanted = [
                     key
                     for (cand_line, cand), key in zip(candidates, keys)
-                    if cand_line == line and key and cand.rstrip("\r") == segment.rstrip("\r")
+                    if cand_line == line and key and cand == segment
                 ]
                 identity_key = wanted[0] if len(wanted) == 1 else None
             body = (

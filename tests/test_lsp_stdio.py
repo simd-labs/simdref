@@ -1434,6 +1434,23 @@ class MissingCatalogTests(unittest.TestCase):
         self.assertEqual([n["method"] for n in server.notifications], ["window/showMessage"])
 
 
+@unittest.skipUnless(CATALOG.is_file(), "needs isa update catalog")
+class LspLineEndTests(unittest.TestCase):
+    def test_only_lsp_line_ends_count(self):
+        server = _Server(CATALOG)
+        self.addCleanup(server.stop)
+        server.start()
+        line = "vaddps %ymm0, %ymm1, %ymm2"
+        # A form feed and U+2028 end no line; a lone "\r" does.
+        for text in (f"\x0c\n{line}\n", f"# a\u2028b\n{line}\n", f"nop\r{line}\r"):
+            with self.subTest(text=text):
+                server.open(ASM_URI, "", text)
+                result = server.hover(ASM_URI, 1, 1)
+                self.assertIsNotNone(result)
+                self.assertIn("VADDPS (YMM, YMM, YMM)", result["contents"]["value"])
+                self.assertIn(1, [h["position"]["line"] for h in server.hints(ASM_URI)])
+
+
 class AsmLineTests(unittest.TestCase):
     def test_label_plus_instruction_and_comment_commas(self):
         self.assertEqual(
