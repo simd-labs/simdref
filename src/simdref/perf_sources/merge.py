@@ -95,7 +95,7 @@ def write_json(payload: Any, target: Path) -> None:
 # from a source other than the slot's own (#65 field-wise merge).
 _FIELD_VALUE_KEYS = {
     "latencies": (),
-    "cpi": ("TP_loop", "TP"),
+    "cpi": ("TP_loop", "TP", "TP_unrolled"),
     "uops": ("uops",),
     "ports": ("ports", "TP_ports"),
 }
@@ -210,6 +210,22 @@ def _fill_missing(winner: dict[str, Any], other: dict[str, Any]) -> dict[str, An
     return result
 
 
+# Cores that uops.info did not measure, with a measured core of the same ISA.
+_SAME_ISA = {"ZEN1": "ZEN+", "ICX": "ICL", "SLM": "AMT"}
+
+
+def _measured_isas(records: list[InstructionRecord]) -> dict[str, set[str]]:
+    """The ISA tags of the forms that uops.info measured on each core."""
+    isas: dict[str, set[str]] = {}
+    for record in records:
+        for core, entry in record.arch_details.items():
+            if entry.get("source", SOURCE_UOPS_INFO) == SOURCE_UOPS_INFO and (
+                entry.get("measurement") or entry.get("latencies")
+            ):
+                isas.setdefault(core, set()).update(record.isa)
+    return isas
+
+
 def _is_sme_only(record: InstructionRecord) -> bool:
     # SME-only forms (their tags name SME and nothing else) are ZA tiles,
     # ZA arrays and ZT0 tables: no perf source measures them (#65 M11).
@@ -238,8 +254,8 @@ class PerfRow:
     applies_to: str = "mnemonic"
     citation_url: str = ""
     extra_measurement: dict[str, str] = field(default_factory=dict)
-    # Operand classes per key position (e.g. frozenset({"xmm"}) for an AMD
-    # workbook ``xmm1``). Empty means the row matches by the form string.
+    # Operand classes per key position (e.g. frozenset({"xmm"}) for
+    # ``xmm1``). Empty means the row matches by the form string.
     form_classes: tuple[frozenset[str], ...] = ()
 
     def as_arch_details_entry(self) -> dict[str, Any]:
@@ -253,7 +269,7 @@ class PerfRow:
         if self.latency:
             entry["latencies"] = [{"cycles": self.latency}]
         measurement: dict[str, str] = dict(self.extra_measurement)
-        if self.cpi:
+        if self.cpi.strip("0."):  # no core has a CPI of 0
             # ``TP_loop`` is the column the TUI and CLI measurement tables
             # already render under the "CPI" header, so modeled rows must
             # land there to surface at all. ``TP`` is retained as a
@@ -334,6 +350,10 @@ def _record_form_classes(form: str) -> tuple[str, ...]:
     return tuple(_key_operand_class(part) for part in inner.split(","))
 
 
+def _has_memory(record: InstructionRecord) -> bool:
+    return any(c.startswith("mem") for c in _record_form_classes(record.form))
+
+
 def _form_class_match(
     row_classes: tuple[frozenset[str], ...], record_classes: tuple[str, ...]
 ) -> bool:
@@ -372,12 +392,13 @@ def merge_perf_rows(
     """Merge *rows* into matching records in-place.
 
     Matching rule: a row attaches to every record with the same architecture
-    and mnemonic. If ``row.form`` is non-empty, only records with the
-    matching form are updated (case-insensitive). Otherwise the row applies
-    to every variant of the mnemonic (``applies_to="mnemonic"``), except
+    and mnemonic. If ``row.form`` is non-empty, only records with that form,
+    XED iform or operand classes are updated. Otherwise the row applies to
+    every register form of the mnemonic (``applies_to="mnemonic"``), except
     SME-only forms (ZA tiles, ZA arrays, ZT0 tables), which no source
     measures. An arm-swopt row also needs the timing that llvm-mca gives the
-    form, see :func:`_confirms`.
+    form, see :func:`_confirms`. A row for a core that uops.info measured
+    skips the forms of an ISA with no measurement there (AVX-512 on Zen 3).
 
     ``overwrite=False`` (default) keeps one value per ``arch_details[core]``
     slot: an incoming row replaces the existing entry only when its source
@@ -417,6 +438,7 @@ def merge_perf_rows(
         if resolved is not None:
             amd_matches = dict(zip(amd_at, resolved))
 
+    measured_isas = _measured_isas(records)
     written = 0
     for i, row in enumerate(rows):
         # Only the AMD workbook carries parenthetical mnemonics that must
@@ -441,8 +463,8 @@ def merge_perf_rows(
             matched = [r for r in targets if r.db_key in named]
         else:
             if row.form_classes:
-                # Class rows (AMD workbook operand codes) land on the catalog
-                # forms whose operands match the classes position by position.
+                # Class rows land on the catalog forms whose operands match
+                # the classes position by position.
                 matched = [
                     r
                     for r in targets
@@ -450,21 +472,34 @@ def merge_perf_rows(
                 ]
             else:
                 matched = [
-                    r for r in targets if not form_key or r.form.strip().casefold() == form_key
+                    r
+                    for r in targets
+                    if form_key
+                    in (r.form.strip().casefold(), r.metadata.get("iform", "").casefold())
                 ]
                 if not form_key:
-                    # Mnemonic rows spread over every form except SME-only
-                    # ones: no source measures ZA tiles, ZA arrays or ZT0
-                    # tables (#65 M11).
-                    matched = [r for r in matched if not _is_sme_only(r)]
-            # Plain form rows keep the mnemonic-level spread when the form
-            # text matches nothing (intel-guide and friends name iforms).
-            # An AMD class row the classes do not match attaches nowhere.
-            if not matched and form_key and not row.form_classes:
-                matched = [r for r in targets if not _is_sme_only(r)]
+                    # Mnemonic rows spread over every register form except
+                    # SME-only ones: no source measures ZA tiles, ZA arrays or
+                    # ZT0 tables (#65 M11).
+                    matched = [r for r in targets if not _is_sme_only(r) and not _has_memory(r)]
+        isas = measured_isas.get(_SAME_ISA.get(row.core, row.core))
+        if isas:
+            # uops.info leaves out some ISAs that a core has, as x87 on AMD.
+            # Then no form of the mnemonic is measured there.
+            if row.applies_to == "form" or any(not isas.isdisjoint(r.isa) for r in targets):
+                matched = [r for r in matched if not isas.isdisjoint(r.isa)]
         entry = row.as_arch_details_entry()
+        if not entry.keys() & {"latencies", "measurement"}:
+            continue
         new_rank = _SOURCE_RANK.get(row.source)
+        row_entry = entry
         for record in matched:
+            entry = row_entry
+            if row.source == SOURCE_AMD_SWOPT and _has_memory(record):
+                # The workbook latency of a memory form leaves out the load.
+                entry = {k: v for k, v in entry.items() if k != "latencies"}
+                if "measurement" not in entry:
+                    continue
             existing = record.arch_details.get(row.core)
             if (
                 row.source == SOURCE_ARM_SWOPT

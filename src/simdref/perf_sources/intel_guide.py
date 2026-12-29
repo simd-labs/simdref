@@ -190,7 +190,8 @@ def load_vendored(path: str | Path | None = None) -> list[PerfRow]:
             rows.append(
                 _row(
                     entry["mnemonic"],
-                    entry["form"],
+                    # XED renamed its VGPR operands to GPR.
+                    entry["form"].replace("_VGPR", "_GPR"),
                     payload["core"],
                     payload["source_version"],
                     entry["latency"],

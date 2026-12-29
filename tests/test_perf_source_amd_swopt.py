@@ -143,7 +143,7 @@ class OperandDecoderTests(unittest.TestCase):
         self.assertEqual(_vendor_alt_classes("mem32/64"), frozenset({"mem32", "mem64"}))
         self.assertEqual(_vendor_alt_classes("memem32bcst"), frozenset({"mem32"}))
         self.assertEqual(_vendor_alt_classes("[r32]"), frozenset({"gpr32"}))
-        self.assertEqual(_vendor_alt_classes("[r]"), frozenset({"other"}))
+        self.assertEqual(_vendor_alt_classes("[r]"), frozenset())
         self.assertEqual(_vendor_alt_classes("imm8/16"), frozenset({"imm0", "imm8", "imm16"}))
         self.assertEqual(_vendor_alt_classes("k2{k1}"), frozenset({"k"}))
         self.assertEqual(_vendor_alt_classes("s"), frozenset({"xmm"}))

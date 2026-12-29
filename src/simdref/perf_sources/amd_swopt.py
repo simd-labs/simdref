@@ -43,7 +43,14 @@ from typing import Any, Iterable
 import xml.etree.ElementTree as ET
 
 from simdref.perf_sources.cores import canonical_core_id
-from simdref.perf_sources.merge import SOURCE_AMD_SWOPT, PerfRow, cpi_for, ipc_value, write_json
+from simdref.perf_sources.merge import (
+    _KEY_GPR_WIDTHS,
+    SOURCE_AMD_SWOPT,
+    PerfRow,
+    cpi_for,
+    ipc_value,
+    write_json,
+)
 
 _REPO_ROOT = Path(__file__).resolve().parents[3]
 DEFAULT_VENDOR_DIR = _REPO_ROOT / "vendor" / "amd_swopt"
@@ -206,7 +213,8 @@ def _clean(text: str) -> str:
     return "" if text.casefold() == "na" else text
 
 
-# AMD workbook operand codes name classes, not catalog forms. ``*`` marks a
+# Operand codes (AMD workbook, InstLatX64 dumps, Intel optimization manual)
+# name classes, not catalog forms. ``*`` marks a
 # wildcard class: it matches the record class with its digits stripped
 # (``gpr*`` takes gpr8 through gpr64 and the unknown width, ``mem*`` every
 # memory form). See merge._form_class_match.
@@ -235,13 +243,25 @@ def _width_alts(tail: str) -> list[str]:
     return out
 
 
+_REGISTER_NAMES = (
+    ("xmm", "xmm"),
+    ("ymm", "ymm"),
+    ("zmm", "zmm"),
+    ("xm", "xmm"),
+    ("ym", "ymm"),
+    ("mmx", "mmx"),
+    ("mm", "mmx"),
+    ("k", "k"),
+)
+
+
 def _vendor_alt_classes(alt: str) -> frozenset[str]:
-    # One ``/`` alternative of one workbook operand ("mem128{k0}", "reg32").
-    a = alt.strip().casefold().split(" ", 1)[0].partition("{")[0].strip("<>_`")
+    # One ``/`` alternative of one operand ("mem128{k0}", "reg32", "[m128]").
+    a = alt.strip().casefold().split(" ", 1)[0].partition("{")[0].strip("<>_`;")
     single = {"x": "xmm", "s": "xmm", "y": "ymm", "z": "zmm"}
     if a in single:
         return frozenset({single[a]})
-    for name, cls in (("xmm", "xmm"), ("ymm", "ymm"), ("zmm", "zmm"), ("mmx", "mmx"), ("k", "k")):
+    for name, cls in _REGISTER_NAMES:
         if _num_tail(a, name) is not None:
             return frozenset({cls})
     if a == "xy":
@@ -250,14 +270,16 @@ def _vendor_alt_classes(alt: str) -> frozenset[str]:
         return frozenset({"xmm", "ymm", "zmm"})
     if a == "yz":
         return frozenset({"ymm", "zmm"})
-    if a == "sti":
+    if a in ("st", "sti", "st(i)"):
         return frozenset({"x87"})
     if a == "xi":
         return frozenset({"xmm", "imm*"})
-    if a == "cl":
-        return frozenset({"gpr8"})
     if a in ("reg", "r", "g", "gx"):
         return frozenset({"gpr*"})
+    if a in _KEY_GPR_WIDTHS:
+        return frozenset({_KEY_GPR_WIDTHS[a]})
+    if a.startswith(("r1_", "r2_")) and a[3:].isdecimal():
+        return frozenset({f"gpr{a[3:]}"})
     core = a[1:] if a.startswith("[") else a
     if core.endswith("]"):
         core = core[:-1]
@@ -269,8 +291,17 @@ def _vendor_alt_classes(alt: str) -> frozenset[str]:
             break
     if a in ("i", "imm"):
         return frozenset({"imm*"})
-    if a in ("m", "mi", "mem", "vm32x"):
+    if a == "1":
+        return frozenset({"imm0"})
+    if a.startswith("0x"):
+        return frozenset({"imm32"})
+    if a == "im8":
+        return frozenset({"imm8", "imm0"})
+    if a in ("m", "mi", "mem", "[mem]", "vm32x"):
         return frozenset({"mem*"})
+    width = _num_tail(a[1:-1] if a.startswith("[") and a.endswith("]") else a, "m")
+    if width:
+        return frozenset({f"mem{width}"})
     if a.startswith("mem"):
         body = a[3:]
         if body.startswith("em"):
@@ -285,17 +316,17 @@ def _vendor_alt_classes(alt: str) -> frozenset[str]:
         parts = a[3:].split("/")
         if all(p.isdecimal() for p in parts):
             return frozenset(f"imm{p}" for p in parts) | frozenset({"imm0"})
-    return frozenset({"other"})
+    return frozenset()  # an unknown operand matches nothing
 
 
 def form_classes(form: str) -> tuple[frozenset[str], ...]:
-    # Workbook "Instruction Operands" text ("xmm1,xmm2/mem128") as one
+    # Operand text ("xmm1,xmm2/mem128") as one
     # allowed-class set per operand position.
     out: list[frozenset[str]] = []
     for operand in form.split(","):
         operand = operand.strip()
-        if not operand:
-            continue
+        if not operand or operand.startswith("<"):
+            continue  # "<xmm0>" is implicit, so the catalog form lacks it
         allowed: set[str] = set()
         for alt in _operand_alts(operand):
             allowed |= _vendor_alt_classes(alt)

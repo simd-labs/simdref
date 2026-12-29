@@ -61,6 +61,12 @@ class ParserTests(unittest.TestCase):
         self.assertIn(("ADC", "GLP"), self.by_key)
         self.assertIn(("SBB", "GLM"), self.by_key)
 
+    def test_atom_columns_follow_the_cpuid_header(self):
+        # 06_5CH and 7AH (GLM, GLP) come first, 06_37H (SLM) second.
+        self.assertEqual(self.by_key[("ADC", "GLM")].cpi, "1")
+        self.assertEqual(self.by_key[("ADC", "GLP")].cpi, "1")
+        self.assertEqual(self.by_key[("ADC", "SLM")].cpi, "2")
+
     def test_row_fields(self):
         row = self.by_key[("ADDPS", "SKL")]
         self.assertEqual(row.source, "intel-optref")

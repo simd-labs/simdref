@@ -47,6 +47,7 @@ def _amd_row(form: str, *, mnemonic: str = "BLENDVPD") -> PerfRow:
         architecture="x86",
         form=form,
         latency="1",
+        cpi="0.5",
         form_classes=form_classes(form),
     )
 
@@ -114,7 +115,7 @@ class FallbackTests(unittest.TestCase):
             self.assertIn("ZEN4", mem.arch_details)
         with mock.patch("simdref.asm_identity._tool_path", return_value=None):
             reg, mem = _records()
-            written = merge_perf_rows([reg, mem], [_amd_row("xmm1,xmm2,<xmm0>")])
+            written = merge_perf_rows([reg, mem], [_amd_row("xmm1,xmm2,xmm3")])
             self.assertEqual(written, 0)
             self.assertNotIn("ZEN4", reg.arch_details)
             self.assertNotIn("ZEN4", mem.arch_details)

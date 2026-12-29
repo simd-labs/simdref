@@ -158,6 +158,7 @@ class TestAmdFormClassMatch(unittest.TestCase):
             architecture="x86",
             form=form,
             latency="3",
+            cpi="0.5",
             form_classes=form_classes(form),
         )
 

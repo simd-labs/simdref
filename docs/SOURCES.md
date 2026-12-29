@@ -114,6 +114,7 @@ See above. All rows carry `source_kind="measured"`.
 
 - URL: Zen 5 doc 58455 and Zen 4 doc 57647 on <https://docs.amd.com/v/u/en-US/58455_1.00> and <https://docs.amd.com/v/u/en-US/57647_1.00>. The Zen 1 to Zen 3 workbooks come from a GitHub mirror of AMD files, <https://github.com/bitRAKE/amd_zen_sogs>.
 - Format: xlsx latency workbooks; derived per-core JSON under `vendor/amd_swopt/`.
+- The latency leaves out the load, so a memory form takes only the CPI from this source.
 - Refresh: `python -m simdref.perf_sources.amd_swopt refresh RAWDIR` with RAWDIR holding the xlsx files.
 - License: no licence grant found; used under the removal-request policy in the README. Notice text: "Information in the spreadsheet is based on estimates and is subject to change."
 

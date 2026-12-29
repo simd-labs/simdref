@@ -30,6 +30,7 @@ import json
 import sys
 from pathlib import Path
 
+from simdref.perf_sources.amd_swopt import form_classes
 from simdref.perf_sources.merge import SOURCE_INSTLATX64, PerfRow, write_json
 
 _REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -349,7 +350,10 @@ def load_vendored(path: Path | str | None = None) -> list[PerfRow]:
     rows: list[PerfRow] = []
     for file in sorted(root.glob("*.json")):
         rows.extend(PerfRow(**entry) for entry in json.loads(file.read_text(encoding="utf-8")))
-    return rows
+    # "xmm, xmm" names one register, so PSUBB is a zero idiom there. The row
+    # with two registers ("xmm1, xmm2") goes first.
+    rows.sort(key=lambda row: not any(n in row.form for n in ("mm2", "xm2", "ym2", "r2_")))
+    return [dataclasses.replace(row, form_classes=form_classes(row.form)) for row in rows]
 
 
 def main(argv: list[str] | None = None) -> int:

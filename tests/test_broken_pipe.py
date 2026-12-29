@@ -14,7 +14,7 @@ pytestmark = pytest.mark.skipif(
 )
 
 
-@pytest.mark.parametrize("args", [["VPERMD"], ["VPERMD", "--json"], ["isa-list"]])
+@pytest.mark.parametrize("args", [["VPERMD"], ["ADD", "--json"], ["isa-list"]])
 @pytest.mark.parametrize("lines", [0, 3])
 def test_closed_pipe_gives_status_1_and_no_traceback(args, lines):
     process = subprocess.Popen(

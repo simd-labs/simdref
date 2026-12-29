@@ -15,7 +15,7 @@ README removal-request policy.
 Column-to-core mapping comes from the manual's Table 7-1, with one rule
 from the tables themselves: a column shared by two microarchitectures
 (SNB with IVB, GLM with GLP) yields one row per core. Columns whose CPU
-has no cores.py id (Silvermont) are dropped and counted.
+has no cores.py id are dropped and counted.
 """
 
 from __future__ import annotations
@@ -24,9 +24,10 @@ import itertools
 import json
 import subprocess
 import sys
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 
+from simdref.perf_sources.amd_swopt import form_classes
 from simdref.perf_sources.merge import SOURCE_INTEL_OPTREF, PerfRow, write_json
 from simdref.tablecols import value_shape, word_spans
 
@@ -44,8 +45,8 @@ class _TableSpec:
     # Column cores, latency first in text order. A tuple lists the
     # canonical ids one column covers. Six tables share one SNB+IVB
     # column; 6-19 shares one GLM+GLP column and puts the throughput
-    # block before the latency block. Its first column is Silvermont
-    # (SLM).
+    # block before the latency block. Its header lists 06_5CH, 5FH and
+    # 7AH (GLM, GLP) first and 06_37H to 5DH (SLM) second.
     latency: tuple[tuple[str, ...] | None, ...]
     throughput: tuple[tuple[str, ...] | None, ...]
     throughput_first: bool = False
@@ -82,8 +83,8 @@ _TABLES: dict[str, _TableSpec] = {
     "7-16": _spec(_SKL_BDW_HSW_SNBIVB),
     "7-17": _spec(_SKL_BDW_HSW_IVB),
     "6-19": _TableSpec(
-        latency=(("SLM",), ("GLM", "GLP")),
-        throughput=(("SLM",), ("GLM", "GLP")),
+        latency=(("GLM", "GLP"), ("SLM",)),
+        throughput=(("GLM", "GLP"), ("SLM",)),
         throughput_first=True,
         allow_partial=False,
     ),
@@ -97,7 +98,7 @@ class ParseStats:
     rows: int = 0
     row_groups_per_table: dict[str, int] = field(default_factory=dict)
     rows_per_core: dict[str, int] = field(default_factory=dict)
-    dropped_no_core: int = 0  # values in a column with no cores.py id (Silvermont)
+    dropped_no_core: int = 0  # values in a column with no cores.py id
     unparseable_rows: int = 0
     unparseable_samples: list[str] = field(default_factory=list)
 
@@ -492,7 +493,7 @@ def load_vendored(path: str | Path | None = None) -> list[PerfRow]:
     for file in sorted(root.glob("*.json")):
         payload = json.loads(file.read_text(encoding="utf-8"))
         rows.extend(PerfRow(**data) for data in payload["rows"])
-    return rows
+    return [replace(row, form_classes=form_classes(row.form)) for row in rows]
 
 
 def refresh(rawdir: Path) -> None:
@@ -536,7 +537,7 @@ def refresh(rawdir: Path) -> None:
     print("row groups per table:")
     for table_key in sorted(stats.row_groups_per_table):
         print(f"  {table_key}: {stats.row_groups_per_table[table_key]}")
-    print(f"dropped (no cores.py id, Silvermont column): {stats.dropped_no_core}")
+    print(f"dropped (no cores.py id): {stats.dropped_no_core}")
     print(f"unparseable rows: {stats.unparseable_rows}")
     for sample in stats.unparseable_samples:
         print(f"  {sample}")

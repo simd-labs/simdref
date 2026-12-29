@@ -19,6 +19,7 @@ from simdref import perf
 from simdref.annotate import arch_perf, arch_perf_tag
 from simdref.display import measurement_rows, provenance_lines
 from simdref.models import Catalog, InstructionRecord, SourceVersion
+from simdref.perf_sources import amd_swopt, instlatx64, intel_guide, intel_optref
 from simdref.perf_sources.merge import PerfRow, merge_perf_rows
 from simdref.queries import filter_arch_details_by_source_kind
 from simdref.storage import build_sqlite
@@ -81,11 +82,15 @@ ZEN4_KMOVQ_EMPTY = {
     },
 }
 
-# The ZEN4 slot shape with its CPI key dropped: a slot missing two fields
+# The ZEN4 slot shape with its CPI keys dropped: a slot missing two fields
 # borrows each from its own donor.
 ZEN4_KMOVQ_NO_CPI = {
     **ZEN4_KMOVQ_EMPTY,
-    "measurement": {k: v for k, v in ZEN4_KMOVQ_EMPTY["measurement"].items() if k != "TP_loop"},
+    "measurement": {
+        k: v
+        for k, v in ZEN4_KMOVQ_EMPTY["measurement"].items()
+        if k not in ("TP_loop", "TP_unrolled")
+    },
 }
 
 INTEL_GUIDE_URL = "https://www.intel.com/content/www/us/en/docs/intrinsics-guide/index.html"
@@ -198,7 +203,7 @@ class TestFieldWiseMerge:
         # Real shape: the ICL KMOVQ slot has uops, ports and CPI but no
         # latency; the intel-guide row lends its latency alone.
         record = _record("KMOVQ", "KMOVQ (K, M64)", "x86", {"ICL": dict(ICL_KMOVQ_EMPTY)})
-        merge_perf_rows([record], [_intel_guide_row("KMOVQ", "", "3")])
+        merge_perf_rows([record], [_intel_guide_row("KMOVQ", "KMOVQ (K, M64)", "3")])
         entry = record.arch_details["ICL"]
         assert entry["latencies"] == [{"cycles": "3"}]
         assert entry["latency_source"] == "intel-guide"
@@ -213,11 +218,11 @@ class TestFieldWiseMerge:
     def test_each_borrowed_field_names_its_own_donor(self):
         # Real shape: the ZEN4 KMOVQ slot without its CPI. Two donors fill
         # two fields, and each field keeps its own label.
-        record = _record("KMOVQ", "KMOVQ (K, M64)", "x86", {"ZEN4": dict(ZEN4_KMOVQ_NO_CPI)})
+        record = _record("KMOVQ", "KMOVQ (K, R64)", "x86", {"ZEN4": dict(ZEN4_KMOVQ_NO_CPI)})
         merge_perf_rows(
             [record],
             [
-                _intel_guide_row("KMOVQ", "", "3", core="ZEN4", cpi=""),
+                _intel_guide_row("KMOVQ", "KMOVQ (K, R64)", "3", core="ZEN4", cpi=""),
                 _amd_swopt_row("KMOVQ", "ZEN4", "2", "0.5"),
             ],
         )
@@ -233,7 +238,7 @@ class TestFieldWiseMerge:
     def test_zen4_kmovq_latency_labels_the_donor_and_ports_the_owner(self):
         # The probe shape: a ZEN4 kmovq line whose latency comes from
         # instlatx64 while uops and ports stay uops.info.
-        record = _record("KMOVQ", "KMOVQ (K, M64)", "x86", {"ZEN4": dict(ZEN4_KMOVQ_EMPTY)})
+        record = _record("KMOVQ", "KMOVQ (K, R64)", "x86", {"ZEN4": dict(ZEN4_KMOVQ_EMPTY)})
         merge_perf_rows([record], [_instlatx64_row("KMOVQ", "ZEN4", "1.0")])
         entry = record.arch_details["ZEN4"]
         assert entry["latencies"] == [{"cycles": "1.0"}]
@@ -257,7 +262,7 @@ class TestFieldWiseMerge:
 
     def test_llm_and_filter_match_both_kinds_of_a_borrowed_slot(self):
         record = _record("KMOVQ", "KMOVQ (K, M64)", "x86", {"ICL": dict(ICL_KMOVQ_EMPTY)})
-        merge_perf_rows([record], [_intel_guide_row("KMOVQ", "", "3")])
+        merge_perf_rows([record], [_intel_guide_row("KMOVQ", "KMOVQ (K, M64)", "3")])
         entry = record.arch_details["ICL"]
 
         timing = cli_mod._llm_timing(record.arch_details, perf.record_iclass(record))
@@ -279,7 +284,7 @@ class TestFieldWiseMerge:
 class TestM12EmptySlotFill:
     def test_lower_source_fills_empty_latency_slot(self):
         record = _record("KMOVQ", "KMOVQ (K, M64)", "x86", {"ICL": dict(ICL_KMOVQ_EMPTY)})
-        merge_perf_rows([record], [_intel_guide_row("KMOVQ", "", "3")])
+        merge_perf_rows([record], [_intel_guide_row("KMOVQ", "KMOVQ (K, M64)", "3")])
         entry = record.arch_details["ICL"]
         assert entry["latencies"] == [{"cycles": "3"}]
         # The filled latency names its donor; the top source keeps its
@@ -408,6 +413,76 @@ def test_alias_with_its_own_encoding_keeps_its_own_timing():
     merge_perf_rows([orr, mov], rows)
     assert mov.arch_details["neoverse-v2"]["latencies"] == [{"cycles": "0"}]
     assert orr.arch_details["neoverse-v2"]["latencies"] == [{"cycles": "1"}]
+
+
+def test_vendor_rows_skip_the_isas_that_the_core_does_not_run():
+    slot = {"measurement": {"TP_loop": "0.50"}, "latencies": [{"cycles": "3"}]}
+    avx = _record("VADDPD", "VADDPD (YMM, YMM, YMM)", "x86", {"ZEN+": dict(slot)}, ("AVX",))
+    masked = _record("VADDPD", "VADDPD (YMM, K, YMM, YMM)", "x86", isa=("AVX512F_256",))
+    mask_only = _record("KADDB", "KADDB (K, K, K)", "x86", isa=("AVX512DQ_KOPB",))
+    x87 = _record("FABS", "FABS (ST0, ST(0))", "x86", isa=("X87",))
+    merge_perf_rows(
+        [avx, masked, mask_only, x87],
+        [
+            # ZEN1 runs the ISAs that uops.info measured on ZEN+.
+            _instlatx64_row("VADDPD", "ZEN1", "3.0"),
+            # uops.info did not measure x87 there. The dump names the mnemonic.
+            _instlatx64_row("FABS", "ZEN1", "1.0"),
+            _intel_guide_row("KADDB", "KADDB (K, K, K)", "1", core="ZEN1"),
+        ],
+    )
+    assert avx.arch_details["ZEN1"]["latencies"] == [{"cycles": "3.0"}]
+    assert x87.arch_details["ZEN1"]["latencies"] == [{"cycles": "1.0"}]
+    assert masked.arch_details == {}
+    assert mask_only.arch_details == {}
+
+
+def test_vendor_rows_time_only_the_operands_they_name():
+    def timing(mnemonic, operands, core, iform=""):
+        record = _record(mnemonic, f"{mnemonic} ({operands})", "x86")
+        record.metadata["iform"] = iform
+        merge_perf_rows([record], rows)
+        entry = record.arch_details.get(core)
+        return entry and perf.perf_row_values(entry)
+
+    rows = [row for row in instlatx64.load_vendored() if row.core == "ZEN1"]
+    assert timing("ADD", "R64, R64", "ZEN1") == ("1.0", "0.46")
+    assert timing("ADD", "R64, M64", "ZEN1") == ("5.0", "0.50")
+    assert timing("SHL", "R32, 1", "ZEN1") == ("1.0", "0.44")
+    assert timing("SHL", "R8l, 1", "ZEN1") == ("1.0", "0.58")
+    assert timing("VDIVPD", "YMM, YMM, YMM", "ZEN1") == ("13.0", "9.00")
+    # "xmm, xmm" is one register, a zero idiom, and "xmm1, xmm2" is not.
+    assert timing("PSUBB", "XMM, XMM", "ZEN1") == ("1.0", "0.29")
+    # The dump names the implicit <xmm0>, the catalog does not.
+    assert timing("BLENDVPD", "XMM, XMM", "ZEN1") == ("1.0", "0.50")
+    # The source has no value for these operands.
+    assert timing("PADDB", "XMM, M128", "ZEN1") is None
+    assert timing("MOV", "CR, R64", "ZEN1") is None
+    # The source states a CPI of 0.
+    assert timing("VZEROALL", "", "ZEN1") is None
+
+    rows = [row for row in intel_guide.load_vendored() if row.core == "ICX"]
+    load = "VMOVUPD_YMMqq_MEMqq"
+    assert timing("VMOVUPD", "YMM, M256", "ICX", load) == ("7", "0.56")
+    assert timing("VMOVUPD", "YMM, YMM", "ICX", "VMOVUPD_YMMqq_YMMqq_10") is None
+    andn = "ANDN_GPR64q_GPR64q_GPR64q"
+    assert timing("ANDN", "R64, R64, R64", "ICX", andn) == ("1", "0.5")
+
+    # The AMD workbook latency leaves out the load.
+    rows = [row for row in amd_swopt.load_vendored() if row.core == "ZEN4"]
+    load, register = (
+        _record("VPADDB", f"VPADDB (ZMM, ZMM, {source})", "x86") for source in ("M512", "ZMM")
+    )
+    merge_perf_rows([load, register], rows)
+    assert perf.perf_row_values(load.arch_details["ZEN4"]) == ("-", "0.5")
+    assert perf.perf_row_values(register.arch_details["ZEN4"]) == ("1", "0.5")
+
+    rows = [row for row in intel_optref.load_vendored() if row.core in ("GLM", "SLM")]
+    assert timing("AND", "R32, R32", "GLM") == ("1", "0.33")
+    assert timing("AND", "R32, R32", "SLM") == ("1", "0.5")
+    # A row without operands is for registers.
+    assert timing("ADDPD", "XMM, XMM", "SLM") == ("4", "2")
+    assert timing("ADDPD", "XMM, M128", "SLM") is None
 
 
 def test_m8_warns_when_pinned_arch_has_no_rows(tmp_path, monkeypatch):
