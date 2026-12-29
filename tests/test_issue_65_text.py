@@ -89,6 +89,49 @@ class RiscvSentinelTests(unittest.TestCase):
         record = _riscv(json.dumps(item), with_docs=False)
         self.assertEqual(record.description["Description"], "C.LI is only valid when xd ≠ x0.")
 
+    def test_description_has_no_asciidoc_marks(self):
+        item = json.loads(AES32ESI_ITEM)
+        item["description"]["Description"] = """\
+Memory reads \\(R) over GF(2^128^) by x^7^ + x^2^, `X[xs1] << 3`.
+(((FENCE.I, finer-grained)))
+
+.Software Hint
+[NOTE]
+----
+ `max` is [signed].
+----
+
+{%- if extensions.H -%}
+.Result of `fclass`
+[%autowidth,separator="!"]
+!===
+.2+h! [.rotate]#`menvcfg.CBIE`# 4+^.>! `pred.PI` +
+`pred.PO`
+! 21! latexmath:[$-\\infty$]
+!===
+{%- else -%}
+| not a table h! row
+{%- endif -%}
+Fails{% if extensions.H %} when V=0{% endif %}."""
+        record = _riscv(json.dumps(item), with_docs=False)
+        self.assertEqual(
+            record.description["Description"],
+            """\
+Memory reads (R) over GF(2^128) by x^7 + x^2, `X[xs1] << 3`.
+
+Software Hint
+Note: `max` is [signed].
+
+[if extensions.H:
+Result of `fclass`
+| `menvcfg.CBIE`| `pred.PI` `pred.PO`
+| 21| -∞
+][else:
+| not a table h! row
+]
+Fails[if extensions.H:  when V=0].""",
+        )
+
     def test_real_summary_keeps_its_period(self):
         item = json.loads(AES32ESI_ITEM)
         item["summary"] = "AES encrypt"

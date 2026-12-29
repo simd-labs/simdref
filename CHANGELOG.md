@@ -25,6 +25,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The formulas of the CUDA functions are readable: `erf` shows `2/√π ∫₀^(x) e^(−t²) dt`, and `__fma_rd` shows `x × y + z`. Before, they showed TeX source such as `\frac2\sqrt π` and `\times`.
 - The Intel intrinsics that take a rounding mode, an interval, a class mask or a string mode show the text of the Intel note. Before, 972 summaries ended with a mark such as `[getmant_note]`, and 196 of these intrinsics lacked a note.
 - The operation text of 1655 Arm intrinsics has one line for each list item. Before, the items ran together, such as `op1[i]op2[i]` for `svadclb_u32`.
+- The descriptions of 58 RISC-V instructions, such as `fence`, `fclass.s` and `cbo.inval`, show notes and tables as text. Before, they showed AsciiDoc marks such as `[NOTE]` and `latexmath:[$-\infty$]`.
 - PTX and RISC-V descriptions show `<` and `>`, not HTML entities. PTX descriptions show an exponent as `2^126`, not `2126`. The SM3 instructions have a summary.
 - `isa rdseed` and 13 other searches with a word as latency do not stop with an error.
 - `annotate --arch` with an unknown core does not say that x86 timings are missing.
@@ -65,7 +66,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - An x86 row shows the text of its own entry in the Intel manual. Before, `MOV` showed the entry of the debug registers, `CMP` the entry of `CMPccXADD`, and `MOVSD (XMM, XMM)` the entry of the string move. Rows without an entry, such as `VADDBF16` and the XOP `VPSHLD`, showed the text of a similar name and show none now.
 - The Intel manual texts keep the pseudocode lines with a symbol such as `≠`, the lists, and the exception code before each reason. Before, these pseudocode lines were lost, and `CMPPD`, `FABS` and 17 other entries showed table cells as their description. The tables inside a description are still left out.
 - The Intel manual texts show an exponent as `2^63`. Before, `FSIN` gave its operand range as `263`. A compound that the manual breaks at the end of a line keeps its hyphen, such as `double-word`.
-- The Intel manual texts keep the lines that start with `64-bit mode`, the formulas of `VGETMANTPS`, and each sub-heading in its own paragraph. The far return shows the text of `RET`.
+- The Intel manual texts keep the lines that start with `64-bit mode`, the formulas of `VGETMANTPS`, and each sub-heading in its own paragraph. The far return shows the text of `RET`. The `XRSTOR` pseudocode shows its angle brackets.
 - `annotate` shows the summary of `VPMADD52LUQ` and other x86 forms with a number in the text. Before, a number that is not the operand width hid the summary.
 - `VLDDQU` has a summary, and the summary of `VPCMOV` does not say "Masked".
 

@@ -240,6 +240,68 @@ def _extract_instruction_section_semantics(doc: str, mnemonic: str) -> dict[str,
     return result
 
 
+def _adoc_cells(line: str, separator: str) -> str:
+    """One AsciiDoc table row with ``|`` between the cells and no cell format."""
+    cells = line.split(separator)
+    for i, cell in enumerate(cells[:-1]):
+        head, _, spec = cell.rpartition(" ")
+        if spec == "h" or (set(spec) & set("+^<>") and set(spec) <= set(".+^<>h0123456789")):
+            cells[i] = head
+    return "|".join(cells)
+
+
+def _adoc_text(text: str) -> str:
+    """The AsciiDoc of the unified-db as plain text.
+
+    A template condition stays in the text as ``[if X: ... ]``: it says when the text applies.
+    """
+    lines: list[str] = []
+    separator = ""
+    note = ""
+    for raw in text.replace(" +\n", " ").splitlines():
+        line = raw.strip()
+        if line in ("|===", "!==="):
+            separator = "" if separator else line[0]
+        elif line in ("--", "---", "----", "===="):
+            pass
+        elif line in ("[NOTE]", "[Note]", "[TIP]"):
+            note = "Note: "
+        elif (line[:1] == "[" and line[-1:] == "]") or line[:3] == "(((":
+            pass
+        elif note and line:
+            lines.append(note + line)
+            note = ""
+        elif separator:
+            lines.append(_adoc_cells(raw, separator))
+        elif line[:1] == "." and line[1:2].isupper():
+            lines.append(line[1:])
+        else:
+            lines.append(raw)
+    text = "\n".join(lines)
+    for old, new in (
+        ("[.rotate]#", ""),
+        ("`#", "`"),
+        ("latexmath:[$-\\infty$]", "-\u221e"),
+        ("latexmath:[$+\\infty$]", "+\u221e"),
+        ("latexmath:[$\\infty$]", "\u221e"),
+        ("latexmath:[$-0$]", "-0"),
+        ("latexmath:[$+0$]", "+0"),
+        ("^128^", "^128"),
+        ("^7^", "^7"),
+        ("^2^", "^2"),
+        ("\\(R)", "(R)"),
+        ("{%-", "{%"),
+        ("-%}", "%}"),
+        ("{% if ", "[if "),
+        ("{% else %}", "][else:"),
+        ("{% endif %}", "]"),
+        (" %}\n", ":\n"),
+        (" %}", ": "),
+    ):
+        text = text.replace(old, new)
+    return text
+
+
 def _normalize_sections(item: dict[str, Any]) -> dict[str, str]:
     sections: dict[str, str] = {}
     for key in ("description", "doc_sections", "sections", "descriptions"):
@@ -256,7 +318,7 @@ def _normalize_sections(item: dict[str, Any]) -> dict[str, str]:
         if operation:
             sections["Operation"] = operation
     if "Description" in sections:
-        sections["Description"] = html.unescape(sections["Description"])
+        sections["Description"] = _adoc_text(html.unescape(sections["Description"]))
     return sections
 
 

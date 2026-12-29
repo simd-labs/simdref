@@ -100,12 +100,12 @@ from simdref.pdfparse.registry import _PDF_SOURCES, get_pdf_source
 from simdref.pdfparse.types import PdfDescriptionPayload, PdfEnrichmentResult
 
 
-def test_symbol_font_space_is_a_space():
+def test_symbol_font_characters_are_readable():
     chars = [
         {"text": text, "top": 0.0, "x0": 5.0 * i, "size": 9.0, "width": 5.0}
-        for i, text in enumerate(("=", "\uf020", "O"))
+        for i, text in enumerate(("=", "\uf020", "\uf0e1", "O", "\uf0f1"))
     ]
-    assert chars_to_lines(chars)[0][3] == "= O"
+    assert chars_to_lines(chars)[0][3] == "= \u27e8O\u27e9"
 
 
 def test_parse_instruction_title_basic():
