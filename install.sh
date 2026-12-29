@@ -23,16 +23,17 @@ fi
 "$VENV_DIR/bin/python" -m simdref update
 
 ln -sf "$VENV_DIR/bin/simdref" "$BIN_DIR/simdref"
+ln -sf "$VENV_DIR/bin/isa" "$BIN_DIR/isa"
 ln -sf "$VENV_DIR/bin/simdref-lsp" "$BIN_DIR/simdref-lsp"
 
 cat <<EOF
 Installed simdref.
 
 Commands:
-  $BIN_DIR/simdref doctor
-  $BIN_DIR/simdref search _mm256_add_epi32
-  $BIN_DIR/simdref man _mm256_add_epi32
+  $BIN_DIR/isa doctor
+  $BIN_DIR/isa _mm256_add_epi32
+  $BIN_DIR/isa man _mm256_add_epi32
 
 Manpages render on demand from the catalog DB. To pre-generate man7 pages
-for \`man -M\` integration (~150k files): simdref install-manpages
+for \`man -M\` integration (~130k files): isa install-manpages
 EOF
