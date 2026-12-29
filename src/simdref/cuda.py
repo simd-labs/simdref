@@ -282,7 +282,9 @@ def apply_cuda_docs(
             row.signature = signature
         description = str(entry.get("description") or "")
         summary = str(entry.get("summary") or "")
-        row.description = _first_sentence(summary or _first_paragraph_text(entry) or description)
+        row.description = _first_sentence(
+            tex_to_text(summary or _first_paragraph_text(entry) or description)
+        )
         sections: dict[str, str] = {}
         if description:
             sections["Description"] = description

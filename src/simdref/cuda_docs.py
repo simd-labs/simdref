@@ -94,14 +94,29 @@ def _has_token(text: str, name: str) -> bool:
         pos = i + 1
 
 
-# TeX operator commands with one Unicode character each. Only the
-# commands the CUDA accuracy fields use. The mapping is TeX syntax.
+# Text of the TeX commands without an argument. Only the commands the
+# CUDA pages use. The mapping is TeX syntax.
 _TEX_OPERATORS = {
     "cdot": "\u00b7",
+    "ge": "\u2265",
+    "geq": "\u2265",
     "in": "\u2208",
+    "infty": "\u221e",
+    "int": "\u222b",
+    "lceil": "\u2308",
+    "le": "\u2264",
+    "left": "",
+    "leq": "\u2264",
     "lfloor": "\u230a",
+    "mp": "\u2213",
+    "neq": "\u2260",
     "notin": "\u2209",
+    "pm": "\u00b1",
+    "rceil": "\u2309",
     "rfloor": "\u230b",
+    "right": "",
+    "sum": "\u2211",
+    "times": "\u00d7",
 }
 _SUPERSCRIPT = {
     "0": "\u2070",
@@ -135,9 +150,15 @@ _SUBSCRIPT = {
 }
 
 
+# These commands write their own name.
+_TEX_FUNCTIONS = ("cos", "cosh", "ln", "log", "sin", "sinh", "tan", "tanh")
+# Argument counts of the commands with arguments.
+_TEX_ARITY = {"dfrac": 2, "frac": 2, "mathrm": 1, "operatorname": 1, "sqrt": 1}
+
+
 def _tex_command(name: str, unknown: list[str] | None) -> str:
     """Unicode form of one TeX command, or its source when it has none."""
-    mapped = _TEX_OPERATORS.get(name)
+    mapped = name if name in _TEX_FUNCTIONS else _TEX_OPERATORS.get(name)
     if mapped is None:
         kind = "CAPITAL" if name[:1].isupper() else "SMALL"
         try:
@@ -151,12 +172,19 @@ def _tex_command(name: str, unknown: list[str] | None) -> str:
     return mapped
 
 
-def _tex_script_body(text: str, i: int) -> tuple[str, int]:
-    """The script body at i: the content of one brace group or one character.
+def _tex_argument(text: str, i: int) -> tuple[str, int]:
+    """The argument at i: one brace group, one command or one character.
 
     shortcut: a brace escaped as ``\\{`` counts as a group brace, the doc
     fields hold none; switch to an escape-aware count when one appears.
     """
+    while text[i : i + 1] == " ":
+        i += 1
+    if text[i : i + 1] == "\\":
+        j = i + 1
+        while j < len(text) and text[j].isalpha():
+            j += 1
+        return text[i:j], j
     if i < len(text) and text[i] == "{":
         depth = 0
         j = i
@@ -172,19 +200,30 @@ def _tex_script_body(text: str, i: int) -> tuple[str, int]:
     return text[i : i + 1], i + 1
 
 
-def tex_to_text(text: str, unknown: list[str] | None = None) -> str:
+def _tex_operand(text: str) -> str:
+    """The text in parentheses when an operator stands outside of them."""
+    depth = 0
+    for ch in text:
+        depth += (ch == "(") - (ch == ")")
+        if not depth and ch in " +-/\u2212\u00b7\u00d7":
+            return "(" + text + ")"
+    return text
+
+
+def tex_to_text(text: str, unknown: list[str] | None = None, in_math: bool = False) -> str:
     """Readable text for the TeX math source of one doc field.
 
     Drops the ``\\(`` and ``\\)`` delimiters. Maps a Greek letter or an
     operator command to its Unicode character. Maps a script to the
     superscript or subscript characters where every character has one,
-    else writes ``^(...)`` or ``_(...)``. A command with no Unicode form
-    stays as source and goes into ``unknown`` when given.
+    else writes ``^(...)`` or ``_(...)``. Writes a fraction as ``a/b``
+    and a root as ``\u221ax``. A command with no text form stays as source
+    and goes into ``unknown`` when given. ``in_math`` is True for text
+    that starts between the delimiters.
     """
     out = []
     i = 0
     n = len(text)
-    in_math = False
     while i < n:
         c = text[i]
         if c == "\\":
@@ -193,8 +232,25 @@ def tex_to_text(text: str, unknown: list[str] | None = None) -> str:
                 k = j
                 while k < n and text[k].isalpha():
                     k += 1
-                out.append(_tex_command(text[i + 1 : k], unknown))
+                name = text[i + 1 : k]
                 i = k
+                arity = _TEX_ARITY.get(name, 0)
+                if not arity:
+                    out.append(_tex_command(name, unknown))
+                    continue
+                if name == "sqrt":
+                    end = text.find("]", i)
+                    if text[i : i + 1] == "[" and end > 0:
+                        out.append(tex_to_text("^{" + text[i + 1 : end] + "}", unknown, True))
+                        i = end + 1
+                    out.append("\u221a")
+                args = []
+                for _ in range(arity):
+                    arg, i = _tex_argument(text, i)
+                    args.append(tex_to_text(arg, unknown, True))
+                if name not in ("mathrm", "operatorname"):
+                    args = [_tex_operand(arg) for arg in args]
+                out.append("/".join(args))
                 continue
             if j < n and text[j] in "()":
                 in_math = text[j] == "("
@@ -206,14 +262,14 @@ def tex_to_text(text: str, unknown: list[str] | None = None) -> str:
             i = j + 1
             continue
         if c in "^_" and in_math:
-            inner, i = _tex_script_body(text, i + 1)
+            inner, i = _tex_argument(text, i + 1)
             forms = _SUPERSCRIPT if c == "^" else _SUBSCRIPT
             if inner and all(ch in forms for ch in inner):
                 out.append("".join(forms[ch] for ch in inner))
             else:
-                out.append(c + "(" + tex_to_text(inner, unknown) + ")")
+                out.append(c + "(" + tex_to_text(inner, unknown, True) + ")")
             continue
-        if c in "{}":
+        if c in "{}" and in_math:
             i += 1
             continue
         out.append("\u2212" if in_math and c == "-" else c)

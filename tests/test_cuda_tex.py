@@ -28,6 +28,24 @@ def test_operators_and_greek_map_to_unicode() -> None:
     assert tex_to_text("\\(\\Gamma\\)") == "Γ"
 
 
+def test_fractions_roots_and_names_keep_their_arguments_apart() -> None:
+    for raw, readable in (
+        ("\\frac{1}{x}", "1/x"),
+        ("\\frac{1}{\\sqrt{a^2+b^2}}", "1/√(a²+b²)"),
+        ("\\frac{a+b}{2}", "(a+b)/2"),
+        ("\\frac{2}{\\sqrt \\pi} \\int_0^x e^{-t^2} dt", "2/√π ∫₀^(x) e^(−t²) dt"),
+        ("\\operatorname{erfc}^{-1}", "erfc⁻¹"),
+        ("1 - \\mathrm{erf}(x)", "1 − erf(x)"),
+        ("\\sqrt[3]{x}", "³√x"),
+        ("\\tan^{-1}\\left(\\dfrac{y}{x}\\right)", "tan⁻¹(y/x)"),
+        ("\\log_{10}\\left|\\Gamma(x)\\right|", "log₁₀|Γ(x)|"),
+        ("\\pm\\infty \\times \\lceil x \\rceil", "±∞ × ⌈ x ⌉"),
+    ):
+        unknown: list[str] = []
+        assert tex_to_text(f"\\({raw}\\)", unknown) == readable
+        assert unknown == []
+
+
 def test_unknown_commands_stay_as_source_and_are_counted() -> None:
     unknown: list[str] = []
     assert tex_to_text("\\(a \\qquad b\\)", unknown) == "a \\qquad b"
@@ -37,6 +55,7 @@ def test_unknown_commands_stay_as_source_and_are_counted() -> None:
 def test_plain_text_passes_through_unchanged() -> None:
     assert tex_to_text("2 ULP, otherwise") == "2 ULP, otherwise"
     assert tex_to_text("single-precision") == "single-precision"
+    assert tex_to_text("the vector {x, y}") == "the vector {x, y}"
     assert tex_to_text("Derived from __log2f(y * x)") == "Derived from __log2f(y * x)"
 
 
@@ -56,7 +75,7 @@ def test_join_converts_accuracy_and_keeps_the_original_tex() -> None:
                 "anchor": "zyx_sinf_v2",
                 "page": "https://example.invalid/zyx_math.html",
                 "signature": "__device__ float __zyx_sinf_v2(float x)",
-                "description": "Compute the zyx sine.",
+                "description": "Compute \\( \\frac{1}{x} \\) in round-up mode. More text.",
                 "return_value": "Returns the zyx sine.",
                 "parameters": "x: the zyx input.",
                 "accuracy": "",
@@ -68,5 +87,6 @@ def test_join_converts_accuracy_and_keeps_the_original_tex() -> None:
         "ulp": {"__zyx_sinf_v2": {"accuracy": RAW, "caption": "Zyx accuracy"}},
     }
     apply_cuda_docs([row], {}, docs)
+    assert row.description == "Compute 1/x in round-up mode."
     assert row.doc_sections["Accuracy"] == READABLE
     assert row.metadata["doc_math"] == RAW

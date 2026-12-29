@@ -205,7 +205,7 @@ class TestUlpMathMarking:
         row = entry["rows"][0]
         assert "\\(" not in "".join(row)
         assert row[0] == "__zyx_tan_v5(x)"
-        assert row[1] == "\\tan(x)"
+        assert row[1] == "tan(x)"
         assert row[2] == "▪ 2⁻²¹·⁴¹ abs error for x ∈ [−π, π] ▪ larger otherwise"
 
 

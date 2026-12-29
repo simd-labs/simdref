@@ -358,7 +358,7 @@ def inline_runs(node) -> list[list]:
                 add("code", node_text(kid))
             elif kid.tag == "span" and "math" in cls:
                 raw = node_text(kid)
-                out.append(["math", tex_to_text(raw), raw])
+                out.append(["math", _clean(tex_to_text(raw)), raw])
             elif kid.tag == "a":
                 add("link", node_text(kid), kid.attrs.get("href") or "")
             elif kid.tag in _RUN_TAGS:
