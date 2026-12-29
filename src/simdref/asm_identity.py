@@ -1290,9 +1290,10 @@ def _identify_words(probed, results, catalog: _Catalog, arch: str) -> None:
         if len(rows) > 1:
             # Byte-identical rows are true spellings of one encoding (B.CC
             # and B.LO share the cond value 3): the source spelling names the
-            # row (issue #60). A spelling no row carries keeps every row.
+            # row (issue #60), "bcs" as "b.cs". A spelling no row carries keeps every row.
             spelling = entry["text"].split(None, 1)[0].casefold().rstrip(":")
-            named_rows = [row for row in rows if row.mnemonic.casefold() == spelling]
+            spellings = (spelling, f"b.{spelling[1:]}")
+            named_rows = [row for row in rows if row.mnemonic.casefold() in spellings]
             if named_rows:
                 rows = named_rows
         if covered:
