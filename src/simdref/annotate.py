@@ -1460,69 +1460,6 @@ def collect_ports(
     return ports or None
 
 
-def _summary_bits(summary: str) -> str | None:
-    """The digits of the first "NNN - bit" phrase ("32-bit" -> "32"), else None.
-
-    shortcut: str.lower folds no Turkish dotted i in "bit", upgrade if an
-    SDM summary ever carries one
-    """
-    for j in range(len(summary) - 2):
-        if summary[j : j + 3].lower() != "bit":
-            continue
-        k = j
-        while k > 0 and summary[k - 1].isspace():
-            k -= 1
-        if k > 0 and summary[k - 1] == "-":
-            k -= 1
-            while k > 0 and summary[k - 1].isspace():
-                k -= 1
-        end = k
-        while k > 0 and summary[k - 1].isdecimal():
-            k -= 1
-        if k < end:
-            return summary[k:end]
-    return None
-
-
-def _form_widths(key: str) -> list[str]:
-    """The digit groups of the ``M64``-style width tokens of one key."""
-    out: list[str] = []
-    i = 0
-    n = len(key)
-    while i < n:
-        if key[i] in "MRI" and i + 1 < n and key[i + 1].isdecimal():
-            j = i + 1
-            while j < n and key[j].isdecimal():
-                j += 1
-            out.append(key[i + 1 : j])
-            i = j
-        else:
-            i += 1
-    return out
-
-
-def _summary_matches_form(summary: str, record: InstructionRecord) -> bool:
-    """Drop obviously mislabeled SDM summaries (e.g. the generic MOV
-    blurb "Move 32-bit integer operands." attached to MOV (M64, R64)).
-
-    We only flag a summary as wrong when it declares an explicit bit-width
-    that appears nowhere among the form's operand widths."""
-    declared = _summary_bits(summary or "")
-    if declared is None:
-        return True
-    widths: list[str] = []
-    for op in record.operand_details or []:
-        w = op.get("width")
-        if w:
-            widths.append(str(w))
-    if not widths:
-        key = str(getattr(record, "key", "") or "")
-        widths = _form_widths(key)
-    if not widths:
-        return True
-    return declared in widths
-
-
 def format_annotation(
     record: InstructionRecord,
     *,
@@ -1535,7 +1472,7 @@ def format_annotation(
 ) -> str:
     """Compose the comment fragment (without the leading ``# `` marker)."""
     parts: list[str] = []
-    if docs and record.summary and _summary_matches_form(record.summary, record):
+    if docs and record.summary:
         parts.append(record.summary.strip())
     if performance:
         uops_frag = ""

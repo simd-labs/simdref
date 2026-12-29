@@ -54,6 +54,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A search with 1000 repeated words takes 0.4 s, not 13 s.
 - The messages of the first catalog download go to stderr, not into the JSON output.
 - `install.sh` installs `isa` in addition to `simdref`.
+- `annotate` shows the summary of 612 more x86 forms, such as `VPMADD52LUQ`. Before, a number in the summary that is not the operand width hid it.
 
 ## [0.0.22], 2026-12-29
 

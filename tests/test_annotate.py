@@ -346,6 +346,16 @@ def test_pick_record_vector_zero_idiom_single_variant():
     assert picked is rec
 
 
+def test_a_width_in_the_summary_does_not_hide_it():
+    # "16-bit" names the elements, the operands have 128 bits.
+    rec = _make_record(mnemonic="vpshldvw", summary="Vpshldvw 16-bit integer operands.")
+    rec.operand_details = [{"type": "reg", "width": "128", "xtype": "i16"}] * 3
+    out = format_annotation(
+        rec, performance=False, docs=True, arch=None, agg="avg", include_modeled=False
+    )
+    assert out == "Vpshldvw 16-bit integer operands."
+
+
 def test_format_annotation_has_summary_and_perf():
     rec = _make_record(
         arch_details={
