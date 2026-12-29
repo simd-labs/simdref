@@ -64,6 +64,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Ten names, such as `fmax` and `min`, are a CUDA intrinsic and an instruction. `isa fmax` prints both, and `--arch`, `--isa` and `--preset` reach the instruction.
 - A damaged catalog gives one message that says to run `isa update`. A damaged `catalog.msgpack` does no harm when the database is good.
 - `annotate` refuses to write on its input file. An output that cannot be written gives one message.
+- A search shows an exact name first, in the command line and in the TUI. Before, longer names could push it out of the list: `FMAD` was behind the forms of `FMADD`, and `__vadd4` was behind `vadd4`.
 - A search with 1000 repeated words takes 0.4 s, not 13 s.
 - The messages of the first catalog download go to stderr, not into the JSON output.
 - `install.sh` installs `isa` in addition to `simdref`.

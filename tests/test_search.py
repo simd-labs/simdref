@@ -156,6 +156,8 @@ class SearchTests(unittest.TestCase):
             "__riscv_": "intrinsic",
             "_mm256_add_ps": "intrinsic",
             "__m512": "intrinsic",
+            "__vadd4": "intrinsic",
+            "_xsave": "intrinsic",
             "mm": "intrinsic",
             "fma.rtz.m512": "instruction",
             "add.f32": "instruction",

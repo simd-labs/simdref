@@ -235,3 +235,48 @@ def test_pushdown_degrades_gracefully_without_spec(db_path: Path):
     finally:
         conn.close()
     assert len(rows) == 3
+
+
+@pytest.mark.parametrize("change_case", [str.upper, str.lower])
+def test_an_exact_name_is_not_cut_off_by_longer_names(tmp_path: Path, change_case):
+    """300 longer names with a better text rank do not push out the exact one."""
+    from simdref.tui import _ISA_FAMILIES, _fts_search
+
+    long_text = "Load or multiply with a long text " * 8
+    catalog = _catalog()
+    catalog.instructions = [
+        InstructionRecord(
+            mnemonic=mnemonic, form=form, summary=summary, architecture="arm", isa=["SVE"]
+        )
+        for mnemonic, form, summary in [
+            *(("FMADD", f"FMADD r{i}", "fmadd") for i in range(300)),
+            ("FMAD", "FMAD z.d, p/m, z.d, z.d", long_text),
+        ]
+    ]
+    catalog.intrinsics = [
+        IntrinsicRecord(
+            name=name,
+            signature="",
+            description=description,
+            header="",
+            architecture="arm",
+            isa=["SVE"],
+        )
+        for name, description in [
+            *((f"svld1_{i}", "svld1") for i in range(300)),
+            ("svld1", long_text),
+            ("__fmad", "fmad"),
+        ]
+    ]
+    path = tmp_path / "exact.db"
+    build_sqlite(catalog, path)
+    conn = open_db(path)
+    fmad, svld1 = change_case("fmad"), change_case("svld1")
+    families = set(_ISA_FAMILIES)
+    try:
+        assert search_instruction_candidates_from_db(conn, fmad, 5)[0].mnemonic == "FMAD"
+        assert search_intrinsic_candidates_from_db(conn, svld1, 5)[0].name == "svld1"
+        assert _fts_search(conn, fmad, families, limit=5)[0].title.startswith("FMAD ")
+        assert _fts_search(conn, svld1, families, limit=5)[0].key == "svld1"
+    finally:
+        conn.close()

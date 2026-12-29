@@ -50,18 +50,13 @@ def _is_width_token(token: str) -> bool:
 def _classify_query(query: str) -> str:
     lowered = query.casefold().strip()
     normalized = _normalize_text(query)
-    if lowered.startswith("__riscv_"):
+    if lowered.startswith("_"):
         return "intrinsic"
-    if "." in lowered and not lowered.startswith("_"):
+    if "." in lowered:
         return "instruction"
     if _looks_like_isa_query(query):
         return "instruction"
-    if (
-        lowered.startswith("_mm")
-        or lowered.startswith("__m")
-        or normalized.startswith("mm ")
-        or normalized == "mm"
-    ):
+    if normalized.startswith("mm ") or normalized == "mm":
         return "intrinsic"
     if "_" in lowered and "mm" in lowered:
         return "intrinsic"

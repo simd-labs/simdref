@@ -799,6 +799,7 @@ def _search_candidates_from_db(
     limit: int,
     table: str,
     fts: str,
+    name_col: str,
     order_col: str,
     from_record,
     filter_spec=None,
@@ -815,7 +816,7 @@ def _search_candidates_from_db(
         FROM {fts}
         JOIN {table} ON {table}.rowid = {fts}.rowid
         WHERE {fts} MATCH ?
-        ORDER BY bm25({fts}), length({table}.{order_col}), {table}.{order_col}
+        ORDER BY {table}.{name_col} != ?, bm25({fts}), length({table}.{order_col}), {table}.{order_col}
         LIMIT ?
         """
     sql = _append_filter_clause(
@@ -829,7 +830,7 @@ def _search_candidates_from_db(
         enabled_arm_arch=enabled_arm_arch,
         conn=conn,
     )
-    binds.append(limit)
+    binds += [query.strip(), limit]
     rows = conn.execute(sql, binds).fetchall()
     return [from_record(row["payload"]) for row in rows]
 
@@ -850,6 +851,7 @@ def search_intrinsic_candidates_from_db(
         limit,
         table="intrinsics_data",
         fts="intrinsics_fts",
+        name_col="name",
         order_col="name",
         from_record=lambda raw: IntrinsicRecord(**_unpack_payload(raw)),
         filter_spec=filter_spec,
@@ -874,6 +876,7 @@ def search_instruction_candidates_from_db(
         limit,
         table="instructions_data",
         fts="instructions_fts",
+        name_col="mnemonic",
         order_col="key",
         from_record=lambda raw: InstructionRecord.from_dict(_unpack_payload(raw)),
         filter_spec=filter_spec,

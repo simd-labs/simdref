@@ -332,6 +332,10 @@ def _fts_search(
 
     seen: set[str] = set()
 
+    def _exact_bonus(name: str) -> int:
+        """An exact name outranks each kind bias and length penalty."""
+        return 100 if name.casefold() == query.strip().casefold() else 0
+
     def _visible(row: sqlite3.Row, key: str) -> bool:
         """The seen-set, the arm_arch facet and the category facet on one row."""
         if row[key] in seen:
@@ -358,7 +362,9 @@ def _fts_search(
         while fetch_limit <= 5000:
             for sql in sqls:
                 try:
-                    rows = conn.execute(sql, (expr, *isa_params, fetch_limit)).fetchall()
+                    rows = conn.execute(
+                        sql, (expr, *isa_params, query.strip(), fetch_limit)
+                    ).fetchall()
                     break
                 except sqlite3.OperationalError:
                     continue
@@ -369,15 +375,15 @@ def _fts_search(
         return rows
 
     intrinsic_sqls = (
-        f"SELECT name, summary, description, isa, category FROM intrinsics_fts WHERE intrinsics_fts MATCH ?{intrinsic_isa_sql} ORDER BY rank LIMIT ?",
-        f"SELECT name, description, isa, category FROM intrinsics_fts WHERE intrinsics_fts MATCH ?{intrinsic_isa_sql} ORDER BY rank LIMIT ?",
+        f"SELECT name, summary, description, isa, category FROM intrinsics_fts WHERE intrinsics_fts MATCH ?{intrinsic_isa_sql} ORDER BY name != ? COLLATE NOCASE, rank LIMIT ?",
+        f"SELECT name, description, isa, category FROM intrinsics_fts WHERE intrinsics_fts MATCH ?{intrinsic_isa_sql} ORDER BY name != ? COLLATE NOCASE, rank LIMIT ?",
     )
     instruction_sql = f"""
-        SELECT instructions_data.db_key, instructions_fts.key, instructions_fts.summary, instructions_fts.isa
+        SELECT instructions_data.db_key, instructions_data.mnemonic, instructions_fts.key, instructions_fts.summary, instructions_fts.isa
         FROM instructions_fts
         JOIN instructions_data ON instructions_data.rowid = instructions_fts.rowid
         WHERE instructions_fts MATCH ?{instruction_isa_sql}
-        ORDER BY rank
+        ORDER BY instructions_data.mnemonic != ?, rank
         LIMIT ?
         """
 
@@ -407,7 +413,8 @@ def _fts_search(
                 subtitle=subtitle,
                 score=100,
             )
-            candidates.append((_name_match_score(row["name"], terms) + intrinsic_bias, result))
+            score = _name_match_score(row["name"], terms) + intrinsic_bias
+            candidates.append((score + _exact_bonus(row["name"]), result))
 
         irows = (
             _query_rows(expr, (instruction_sql,), instruction_isa_params, "db_key")
@@ -425,7 +432,8 @@ def _fts_search(
                 subtitle=row["summary"] or "",
                 score=90,
             )
-            candidates.append((_name_match_score(row["key"], terms) + instruction_bias, result))
+            score = _name_match_score(row["key"], terms) + instruction_bias
+            candidates.append((score + _exact_bonus(row["mnemonic"]), result))
 
     # Sort by (biased) match score descending. The kind tiebreaker follows the
     # query classification so a mnemonic-like query ("add") doesn't get its
