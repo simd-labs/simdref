@@ -15,6 +15,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The descriptions of 76 Arm intrinsics have no HTML tags.
 - `isa rdseed` and 13 other searches with a word as latency do not stop with an error.
 - `annotate --arch` with an unknown core does not say that x86 timings are missing.
+- The output of `annotate` for AArch64 assembles: each row stands in a `//` comment. Before, the assembler rejected the `#` rows after the operands.
+- `annotate` gives each statement of `a; b` its row. It also finds the instruction after a label, a `/* */` comment, `{vex}` and `lock;`.
+- `annotate` puts no row on the source lines of an `objdump -S` listing, nor on `;` comments of NASM and Apple files.
+- A second run of `annotate --block` replaces the first rows. Before, the rows were added again.
+- `annotate` reads files that are not UTF-8, and U+2028 or a form feed in a comment does not end the line.
+- `annotate` picks the broadcast form for `BCST` operands of Intel-syntax GNU listings.
+- `annotate` shows the loop throughput, as the timing table does. The best CPI in search results is a value of that table: before, 3255 of 18428 instruction forms showed a lower value, such as 0.17 for `ADC (AL, I8)`.
 
 ## [0.0.22], 2026-12-29
 

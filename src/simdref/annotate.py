@@ -287,7 +287,10 @@ def _strip_prefix_tokens(head: str) -> str:
     rest = head.lstrip()
     while True:
         parts = rest.split(None, 1)
-        if len(parts) != 2 or parts[0].lower() not in _X86_PREFIX_TOKENS:
+        # "{vex}" and "{evex}" are encoding hints of the assembler
+        if len(parts) != 2 or not (
+            parts[0].lower() in _X86_PREFIX_TOKENS or (parts[0][0], parts[0][-1]) == ("{", "}")
+        ):
             return rest
         rest = parts[1]
 
@@ -316,6 +319,7 @@ def _group_bytes(group: str) -> bytes:
 
 
 _ObjdumpRecord = tuple[int | None, bytes | None, str, str | None]
+_SYMBOL_HEADER = re.compile(r"[0-9a-f]{8,} <.*>:\s*$")
 
 
 def _objdump_records(lines: list[str]) -> dict[int, _ObjdumpRecord]:
@@ -335,10 +339,15 @@ def _objdump_records(lines: list[str]) -> dict[int, _ObjdumpRecord]:
     # lines are "addr:" lines with a TAB or a byte column after the colon (a
     # label with a same-line instruction, "\tadd: ret", has neither).
     shaped = [line for line in addr_lines if _objdump_shaped(_objdump_body(line))]
-    has_header = any(map(_file_format_name, lines[:10]))
+    has_header = any(_file_format_name(line) or _SYMBOL_HEADER.match(line) for line in lines[:10])
     if not has_header and not (content and len(shaped) * 2 > len(content)):
         return {}
-    has_addr = len(addr_lines) * 2 > len(content)  # --no-leading-addr still prints data addresses
+    # --no-leading-addr still prints data addresses, and -S can print more source
+    # lines than instructions: one instruction after an address decides.
+    has_addr = any(
+        next((_is_instr_head(tok) for tok in body.split() if not _is_hex_group(tok)), False)
+        for body in map(_objdump_body, addr_lines)
+    )
     probe = [_objdump_body(line) for line in (addr_lines if has_addr else content)[:50]]
     has_bytes = sum(map(_opens_byte_column, probe)) * 2 > len(probe)
 
@@ -431,12 +440,31 @@ def _parse_objdump_instr(line: str) -> tuple[int | None, str, str | None] | None
 
 
 def _split_comment(text: str) -> tuple[str, str]:
-    """Split AT&T ``#`` trailing comment off; returns (head, comment)."""
+    """Split a trailing ``#`` or ``//`` comment off; returns (head, comment)."""
     # "#1" and "#:lo12:x" are AArch64 immediates. An x86 compiler writes the
     # source position "#12.5" after the last operand, where no comma precedes it.
-    match = re.search(r"#(?!-?[0-9:])|(?<=[^,\s])\s+#(?=[0-9]+\.[0-9])", text)
-    cut = match.end() - 1 if match else len(text)
+    match = re.search(r"//|#(?!-?[0-9:])|(?<=[^,\s])\s+#(?=[0-9]+\.[0-9])", text)
+    cut = match.end() - len(match[0].lstrip()) if match else len(text)
     return text[:cut], text[cut:]
+
+
+# A ";" outside a string and not the character constant ';'.
+_STATEMENT_END = re.compile(r"""(?<!');(?=(?:[^"]*"[^"]*")*[^"]*$)""")
+_STATEMENT_LEAD = re.compile(r"""\s*(?:(?:[\w.$@]+|"[^"]*"):(?!:)|/\*.*?\*/)""")
+
+
+def _statements(line: str) -> list[str]:
+    """The statements of a plain asm line, without comments and leading labels."""
+    out: list[str] = []
+    for part in _STATEMENT_END.split(_split_comment(line)[0]):
+        while lead := _STATEMENT_LEAD.match(part):
+            part = part[lead.end() :]
+        part = part.strip()
+        if part and out and out[-1].lower() in _X86_PREFIX_TOKENS:
+            out[-1] += f" {part}"  # "lock; addl": the prefix belongs to the next statement
+        elif part:
+            out.append(part)
+    return out
 
 
 def parse_asm_line(line: str, *, track_positions: bool = False) -> AsmLine:
@@ -1612,26 +1640,20 @@ def _row_shaped(text: str) -> bool:
     return bool(_MARKER_GRAMMAR.fullmatch(text) or _ROW_GRAMMAR.fullmatch(text))
 
 
-def _append_row(raw: str, row: str, summary: str = "") -> str:
-    """Keep the foreign trailing comment and put the row after it (issue #76).
+def _drop_rows(raw: str, known: Iterable[str] = ()) -> str:
+    """Drop the trailing rows of an earlier run, keep a foreign comment (issue #76).
 
-    A trailing generated row is replaced, never stacked, so an A-B-A rerun
-    restores the first output byte for byte."""
+    A row is a generated text or one of the ``known`` texts. An A-B-A rerun
+    then restores the first output byte for byte."""
     # shortcut: a comment that spells an exact marker, a full row with its
     # [tag], or the bare record summary reads as generated and is replaced;
     # upgrade if a report needs such comments kept
-    head, sep, comment = raw.partition("#")
-    if not sep:
-        return f"{raw}   # {row}"
-    segments = comment.split("   # ")
-    while segments:
-        tail = segments[-1].strip()
-        if not (_row_shaped(tail) or (tail and tail in (row, summary))):
-            break
-        segments.pop()
-    if segments:
-        return f"{head}#{'   # '.join(segments)}   # {row}"
-    return f"{head.rstrip()}   # {row}"
+    while True:
+        cut = max(raw.rfind("   # "), raw.rfind("   // "))
+        tail = raw[cut + 3 :].lstrip("#/").strip()
+        if cut < 0 or not (_row_shaped(tail) or (tail and tail in known)):
+            return raw
+        raw = raw[:cut]
 
 
 def _row_fields(record: InstructionRecord, opts: AnnotateOptions) -> dict[str, Any]:
@@ -1704,8 +1726,11 @@ def _annotate_instruction(
     line_number: int | None = None,
     identity_cache: dict[tuple[str, bool], tuple[InstructionRecord, dict[str, Any]]] | None = None,
     foreign: bool = False,
-) -> tuple[str, dict[str, Any] | None]:
-    """Return the rendered output line and an optional JSON record.
+) -> tuple[str, str, dict[str, Any] | None]:
+    """Return the text above the line, the text after it and an optional JSON record.
+
+    An Arm row stands in a ``//`` comment: the AArch64 assembler reads a ``#``
+    after the operands as an immediate.
 
     ``line_isa`` names the family the line's own evidence shows (a pinned
     ``--isa`` counts as one). None marks a neutral line in auto mode: the
@@ -1716,6 +1741,7 @@ def _annotate_instruction(
     """
     if stats is not None:
         stats["parsed"] = stats.get("parsed", 0) + 1
+    mark = "//" if (line_isa or opts.isa) == "arm" else "#"
     token = parsed.mnemonic.lower()
     if not parsed.operands and (token in _LONE_PREFIX_TOKENS or _is_lone_rex(token)):
         # A lone x86 prefix assembles to its prefix byte and its row is the
@@ -1735,7 +1761,7 @@ def _annotate_instruction(
             prefix_rec["source_line"] = parsed.source_line
         if stats is not None:
             stats["recognized"] = stats.get("recognized", 0) + 1
-        return _append_row(parsed.raw, summary), prefix_rec
+        return "", f"   {mark} {summary}", prefix_rec
     if identity_key == NO_CATALOG_ROW:
         # Byte identity identified the form and the catalog has no row for
         # it (issue #49: uops.info carries no AVX reg-reg VMOVAPD/VMOVUPS):
@@ -1755,7 +1781,7 @@ def _annotate_instruction(
             no_row["source_line"] = parsed.source_line
         no_row["line"] = line_number
         no_row["source"] = parsed.raw
-        return _append_row(parsed.raw, f"{parsed.mnemonic}: no measured row"), no_row
+        return "", f"   {mark} {parsed.mnemonic}: no measured row", no_row
     # Byte identity wins over the form pick: the record is what the line
     # assembles to, and an empty row keeps the old pick unchanged. The perf
     # input repeats a few hundred keys over thousands of lines, so the row is
@@ -1800,7 +1826,7 @@ def _annotate_instruction(
 
     if record is None:
         if opts.unknown == "drop":
-            return parsed.raw, None
+            return "", "", None
         if opts.unknown == "mark":
             unknown_rec: dict[str, Any] = {
                 "mnemonic": parsed.mnemonic,
@@ -1814,11 +1840,11 @@ def _annotate_instruction(
                 unknown_rec["source_line"] = parsed.source_line
             unknown_rec["line"] = line_number
             unknown_rec["source"] = parsed.raw
-            return _append_row(parsed.raw, "??"), unknown_rec
-        return parsed.raw, None
+            return "", f"   {mark} ??", unknown_rec
+        return "", "", None
 
     if not (opts.performance or opts.docs):
-        return parsed.raw, None
+        return "", "", None
 
     if fields is None:
         if same_register:
@@ -1845,12 +1871,10 @@ def _annotate_instruction(
     if not annotation:
         # An identified row keeps its record without text; the line stays
         # bare, no dangling "# " marker.
-        return parsed.raw, json_record
+        return "", "", json_record
     if opts.block:
-        block_line = f"{parsed.indent}# {annotation}"
-        return f"{block_line}\n{parsed.raw}", json_record
-
-    return _append_row(parsed.raw, annotation, (record.summary or "").strip()), json_record
+        return f"{parsed.indent}{mark} {annotation}\n", "", json_record
+    return "", f"   {mark} {annotation}", json_record
 
 
 def annotate_stream(
@@ -1875,24 +1899,45 @@ def annotate_stream(
     arch_out: list[str] = []
 
     stripped = [line.rstrip("\n") for line in lines]
-    records = _listing_records(stripped)
-    parsed_lines = [
-        _asm_line(line, records.get(index), opts.track_positions)
-        for index, line in enumerate(stripped)
-    ]
-    # Byte identity per instruction line. llvm-mc sees the raw instruction
-    # text after the objdump address and byte columns, the <sym> suffix and
-    # the "#" comment are stripped: AArch64 has no such comment, and llvm-mc
-    # rejects the rows that an earlier run wrote.
-    items: list[tuple[int, str]] = []
+    listing = _objdump_records(stripped)
+    records = listing or _listing_records(stripped)
+    in_listing = opts.track_positions or bool(listing)
+    # A ";" ends a statement in GNU syntax and starts a comment in NASM, MASM
+    # and Apple arm64 files, which also have lines that start with it.
+    semicolon_is_comment = any(line.lstrip()[:1] == ";" for line in stripped)
+    # Byte identity per statement; a key is (line index, statement number).
+    # llvm-mc sees the raw instruction text after the objdump address and byte
+    # columns, the <sym> suffix and the comment are stripped: llvm-mc rejects
+    # the "#" rows that an earlier run wrote on an AArch64 line.
+    statements: dict[tuple[int, int], AsmLine] = {}
+    items: list[tuple[tuple[int, int], str]] = []
     byte_columns: list[str | None] = []
-    for index, parsed in enumerate(parsed_lines):
-        if parsed.kind != LineKind.INSTRUCTION:
-            continue
+    unproven: set[tuple[int, int]] = set()
+    for index, line in enumerate(stripped):
         obj = records.get(index)
-        text = obj[2] if obj is not None else parsed.raw
-        items.append((index, _drop_symbol_target(_split_comment(text)[0]).strip()))
-        byte_columns.append(obj[3] if obj is not None else None)
+        parsed = _asm_line(line, obj, in_listing)
+        if parsed.kind == LineKind.INSTRUCTION and obj is not None:
+            texts = [_split_comment(obj[2])[0]]
+        elif in_listing or obj is not None or line.lstrip().startswith(("#", "//", ";")):
+            continue
+        else:
+            texts = _statements(line)[: 1 if semicolon_is_comment else None]
+        for number, text in enumerate(texts):
+            key = (index, number)
+            statement = parsed if obj is not None else _asm_line(text, None, False)
+            if statement.kind != LineKind.INSTRUCTION:
+                continue
+            if number or parsed.kind != LineKind.INSTRUCTION:
+                # The text after a ";" or a label can be a comment or C code:
+                # it is an instruction only when an assembler accepts it.
+                unproven.add(key)
+            statement.raw = line  # the JSON record shows the whole line
+            statement.indent = line[: -len(line.lstrip())]
+            statements[key] = statement
+            # llvm-mc reads UTF-8: a byte of another encoding becomes "?"
+            text = _drop_symbol_target(text).strip().encode("utf-8", "replace").decode()
+            items.append((key, text))
+            byte_columns.append(obj[3] if obj is not None else None)
     identity = {
         index: key
         for (index, _text), key in zip(
@@ -1908,6 +1953,12 @@ def annotate_stream(
         if key
     }
     families, majority = isa_by_acceptance([text for _index, text in items])
+    for (key, _text), family in zip(items, families):
+        if key in unproven and family == "":
+            del statements[key]
+    groups: dict[int, list[tuple[tuple[int, int], AsmLine]]] = {}
+    for key, statement in statements.items():
+        groups.setdefault(key[0], []).append((key, statement))
     # A line that no assembler accepts names no form.
     # shortcut: a Mach-O "@PAGE" line keeps the mnemonic pick, spell it the ELF way if names matter
     rejected = {
@@ -1924,69 +1975,75 @@ def annotate_stream(
         # The line's own parse names foreign architectures (PPC/MIPS/ARM32):
         # those lines borrow no rows from a supported family (issue #65 B2/B6).
         foreign = {
-            index
-            for index, parsed in enumerate(parsed_lines)
-            if parsed.kind == LineKind.INSTRUCTION and _foreign_operands(parsed.operands)
+            index for index, parsed in statements.items() if _foreign_operands(parsed.operands)
         }
         # auto: the acceptance majority names the ISA, then the input
         # signals, then the document arch from _document_arch; x86 stays
         # the guess when all stay silent.
-        opts.isa = (
-            majority
-            or detect_isa(parsed.raw for parsed in parsed_lines)
-            or (arch_out[0] if arch_out else None)
-            or "x86"
-        )
+        opts.isa = majority or detect_isa(stripped) or (arch_out[0] if arch_out else None) or "x86"
 
-    for index, parsed in enumerate(parsed_lines):
+    previous = ""
+    for index, line in enumerate(stripped):
+        group = groups.get(index)
         if opts.track_positions:
-            if parsed.kind == LineKind.INSTRUCTION:
-                parsed.source_file = pending_src_file
-                parsed.source_line = pending_src_line
+            if group:
+                group[0][1].source_file = pending_src_file
+                group[0][1].source_line = pending_src_line
             else:
                 # `-S` source interleave: objdump injects "file:line" marker
                 # lines immediately before the block they describe. Only
                 # non-instruction lines reach the (pricier) marker scan.
-                src = _objdump_source_marker(parsed.raw)
+                src = _objdump_source_marker(line)
                 if src:
                     pending_src_file, pending_src_line = src
                     if not collecting_json:
-                        yield parsed.raw + "\n"
+                        yield line + "\n"
                     continue
-        if stats is not None and parsed.kind != LineKind.BLANK:
+        text = line.strip()
+        if stats is not None and text and not text.startswith((".", "#", "//")):
             # "content" = anything that is not blank, an assembler directive,
             # or a real comment — i.e. instructions, labels, and unrecognised
             # lines the parser rejected (so "recognised 0/N" can warn).
-            s = parsed.raw.lstrip()
-            if s and not s.startswith((".", "#", "//")):
-                stats["content"] = stats.get("content", 0) + 1
-        if parsed.kind != LineKind.INSTRUCTION:
-            if not collecting_json:
-                yield parsed.raw + "\n"
+            stats["content"] = stats.get("content", 0) + 1
+        if not group:
+            # The block comment of an earlier run gives way to the new one.
+            old_row = text.startswith(("#", "//")) and _ROW_GRAMMAR.fullmatch(text.strip("#/ "))
+            if not collecting_json and not old_row:
+                previous += line + "\n"
+                yield line + "\n"
             continue
-        line_isa = opts.isa
-        if auto_isa:
-            # A pin forces one family; auto mode splits the batch per line,
-            # the assembler verdict first and the register vote as fallback.
-            line_isa = line_family.get(index) or _line_isa(f"{parsed.mnemonic} {parsed.operands}")
-        no_form = foreign if line_isa is None else rejected if line_isa == "arm" else ()
-        out_line, record = _annotate_instruction(
-            parsed,
-            opts,
-            conn,
-            lookup_cache,
-            stats,
-            identity_key=identity.get(index),
-            line_isa=line_isa,
-            line_number=index + 1,
-            identity_cache=identity_cache,
-            foreign=index in no_form,
-        )
-        if collecting_json:
+        above = after = ""
+        known: list[str] = []
+        for key, parsed in group:
+            line_isa = opts.isa
+            if auto_isa:
+                # A pin forces one family; auto mode splits the batch per line,
+                # the assembler verdict first and the register vote as fallback.
+                line_isa = line_family.get(key) or _line_isa(f"{parsed.mnemonic} {parsed.operands}")
+            no_form = foreign if line_isa is None else rejected if line_isa == "arm" else ()
+            row_above, row_after, record = _annotate_instruction(
+                parsed,
+                opts,
+                conn,
+                lookup_cache,
+                stats,
+                identity_key=identity.get(key),
+                line_isa=line_isa,
+                line_number=index + 1,
+                identity_cache=identity_cache,
+                foreign=key in no_form,
+            )
+            above += row_above
+            after += row_after
             if record is not None:
-                json_records.append(record)
-            continue
-        yield out_line + "\n"
+                known += [str(record.get(name) or "").strip() for name in ("annotation", "summary")]
+                if collecting_json:
+                    json_records.append(record)
+        if not collecting_json:
+            if previous.endswith(above):
+                above = ""  # an earlier run wrote the same summaries there
+            yield f"{above}{_drop_rows(line, known)}{after}\n"
+            previous = ""
 
     if collecting_json:
         yield json.dumps(json_records, indent=2) + "\n"

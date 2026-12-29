@@ -15,7 +15,7 @@ from simdref import annotate as annotate_mod
 from simdref import cli, queries
 from simdref.annotate import (
     AnnotateOptions,
-    _append_row,
+    _drop_rows,
     aggregate_perf,
     annotate_stream,
     arch_latency,
@@ -272,7 +272,7 @@ def test_latency_path_text_is_replaced_on_a_rerun():
         row = format_annotation(
             record, performance=True, docs=False, arch="ZEN4", agg="avg", include_modeled=False
         )
-        assert _append_row(f"\tinsn   # {row}", "new") == "\tinsn   # new"
+        assert _drop_rows(f"\tinsn   # {row}") == "\tinsn"
 
 
 # FDIV (Vd.T, Vn.T, Vm.T) on Neoverse V2 is one form for .2s (10c), .4s and
@@ -304,7 +304,7 @@ def test_a_form_range_reaches_each_reader(monkeypatch, capsys):
     # A reader that knows no range gets the slowest value.
     assert (rec["cpi"], rec["cpi_min"], rec["cpi_max"]) == (7.0, 2.5, 7.0)
     assert (rec["latency"], rec["latency_min"], rec["latency_max"]) == (15.0, 10.0, 15.0)
-    assert _append_row(f"\tinsn   # {text}", "new") == "\tinsn   # new"
+    assert _drop_rows(f"\tinsn   # {text}") == "\tinsn"
     summary = aggregate_perf(FDIV_V2, mode="avg", include_modeled=True)
     assert summary.cpi == 7.0
     llm = cli._llm_timing(FDIV_V2.arch_details, None, FDIV_V2.operand_details)["neoverse-v2"]

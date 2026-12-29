@@ -1256,7 +1256,7 @@ def annotate(
     unknown: str = typer.Option(
         "mark", "--unknown", help="Handling of unknown mnemonics: keep|drop|mark."
     ),
-    fmt: str = typer.Option("sa", "--format", help="Output format: sa|md|json."),
+    fmt: str = typer.Option("sa", "--format", help="Output format: sa|json."),
     track_positions: bool = typer.Option(
         False,
         "--track-positions",
@@ -1279,7 +1279,7 @@ def annotate(
     if unknown not in {"keep", "drop", "mark"}:
         err_console.print(f"invalid --unknown value: {unknown}", style="red")
         raise typer.Exit(code=1)
-    if fmt not in {"sa", "md", "json"}:
+    if fmt not in {"sa", "md", "json"}:  # "md" is an old name of "sa"
         err_console.print(f"invalid --format value: {fmt}", style="red")
         raise typer.Exit(code=1)
     if isa not in {"x86", "arm", "riscv", "auto"}:
@@ -1320,13 +1320,16 @@ def annotate(
 
     input_is_stdin = str(input_path) == "-"
     if input_is_stdin:
+        sys.stdin.reconfigure(errors="surrogateescape")
         source_lines: list[str] = sys.stdin.readlines()
         default_out = Path("-")
     else:
         if not input_path.exists():
             err_console.print(f"input not found: {input_path}", style="red")
             raise typer.Exit(code=1)
-        source_lines = input_path.read_text().splitlines(keepends=True)
+        # A Latin-1 comment goes through unchanged; str.splitlines also splits at U+2028.
+        with input_path.open(encoding="utf-8", errors="surrogateescape") as source:
+            source_lines = source.readlines()
         default_out = (
             input_path.with_suffix(input_path.suffix + "a")
             if input_path.suffix == ".s"
@@ -1376,9 +1379,10 @@ def annotate(
         )
 
     if str(out_path) == "-":
+        sys.stdout.reconfigure(errors="surrogateescape")
         sys.stdout.write(rendered)
     else:
-        out_path.write_text(rendered)
+        out_path.write_text(rendered, encoding="utf-8", errors="surrogateescape")
         err_console.print(f"wrote {out_path}", style="green")
 
 

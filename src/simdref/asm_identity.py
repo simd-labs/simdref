@@ -835,8 +835,8 @@ def _x86_pick(pool: list[Row], d: dict, imm_unknown: bool = False, text: str = "
     the immzero split cannot narrow and the caller treats its rows as a tie.
     ``text`` is the source line: the iform and the attributes leave M32_1toN
     and plain memory rows tied, and ``_ER`` / ``_SAE`` and plain register rows,
-    so the ``{1toN}`` and ``{sae}`` spellings split them. An empty text cannot
-    split them."""
+    so the ``{1toN}`` (``BCST`` in GNU Intel listings) and ``{sae}`` spellings
+    split them. An empty text cannot split them."""
     cur = list(pool)
 
     def filt(stage_ok, pred):
@@ -876,9 +876,10 @@ def _x86_pick(pool: list[Row], d: dict, imm_unknown: bool = False, text: str = "
         any("zeroing" in row.split_attrs for row in cur),
         lambda a: a.get("zeroing", "1" if d["zero"] else "0") == ("1" if d["zero"] else "0"),
     )
-    for spelled, marks in (("{1to", ("_1to",)), ("sae}", ("_ER", "_SAE"))):
+    for spellings, marks in ((("{1to", " BCST "), ("_1to",)), (("sae}",), ("_ER", "_SAE"))):
         if text and len(cur) > 1:
-            picked = [row for row in cur if any(m in row.key for m in marks) == (spelled in text)]
+            spelled = any(spelling in text for spelling in spellings)
+            picked = [row for row in cur if any(m in row.key for m in marks) == spelled]
             if picked:
                 cur = picked
     return cur
@@ -1717,7 +1718,7 @@ def identify_lines(
             other = ("x86", "intel" if chosen[1] == "att" else "att")
             if byte_hex:
                 # the objdump byte column is the real encoding
-                chosen, entry = ("x86", "att"), _bytes_entry(byte_hex)
+                chosen, entry = ("x86", "att"), {**_bytes_entry(byte_hex), "text": text}
             elif probed[other][index].get("status") == "OK":
                 chosen, entry = other, probed[other][index]
         # A line no assembler accepts gets no byte identity: its byte column is
