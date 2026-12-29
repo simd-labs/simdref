@@ -819,6 +819,8 @@ def derive_rows(html: str) -> list[dict[str, Any]]:
     """
     from simdref.docblocks import build_tree, page_title
 
+    # 2^126, not 2126, once the tags are gone. "5th" keeps its form.
+    html = html.replace("<sup>", "<sup>^").replace("<sup>^th<", "<sup>th<")
     title = page_title(build_tree(html))
     rows: list[dict[str, Any]] = []
     pos = 0

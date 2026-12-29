@@ -20,7 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `__riscv_vcpop_m_b1` and 56 other unmasked RVV intrinsics link to the unmasked instruction. Before, they linked to a masked form such as `vcpop.m [masked]`.
 - `vmla_f32` and 19 other Arm intrinsics do not show pseudocode as an instruction.
 - The summaries and descriptions of RISC-V vector instructions agree with the ISA manual.
-- PTX and RISC-V descriptions show `<` and `>`, not HTML entities. The SM3 instructions have a summary.
+- PTX and RISC-V descriptions show `<` and `>`, not HTML entities. PTX descriptions show an exponent as `2^126`, not `2126`. The SM3 instructions have a summary.
 - `isa rdseed` and 13 other searches with a word as latency do not stop with an error.
 - `annotate --arch` with an unknown core does not say that x86 timings are missing.
 - The output of `annotate` for AArch64 assembles: each row stands in a `//` comment. Before, the assembler rejected the `#` rows after the operands.

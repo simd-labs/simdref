@@ -161,6 +161,21 @@ def test_summary_stays_generated_without_description():
     )
 
 
+def test_exponent_keeps_its_caret():
+    fragment = (
+        '<section id="widget-instructions-gdiv">'
+        "<h2>Widget Instructions: gdiv</h2>"
+        '<p class="rubric">Syntax</p><pre>gdiv.f32 d, a, b;</pre>'
+        '<p class="rubric">Description</p>'
+        "<p>For |b| in [2<sup>-126</sup>, 2<sup>126</sup>], the error is 1 ulp for the 5<sup>th</sup> form.</p>"
+        "</section>"
+    )
+    (row,) = derive_rows(fragment)
+    text = "For |b| in [2^-126, 2^126], the error is 1 ulp for the 5th form."
+    assert row["description"]["Description"] == text
+    assert text in json.dumps(row["doc_sources"])
+
+
 def test_title_brief_without_a_period_is_a_sentence_of_its_own():
     row = {
         "mnemonic": "abs",
