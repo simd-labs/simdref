@@ -41,7 +41,9 @@ Payload shape (abridged):
 }
 ```
 
-Free-form search yields `{"mode": "search", "results": [...]}`. Each entry has the `result` shape.
+Free-form search yields `{"mode": "search", "results": [...]}`. Each entry has the `result` shape. Exact instruction hits give `results` too, one entry for each form.
+
+Some names are a CUDA intrinsic and an instruction, such as `fmax`. The answer is the intrinsic, and `detail` gives the `--isa` values that select the instruction.
 
 ### `isa llm batch`
 
@@ -81,7 +83,7 @@ JSON Schema for the `query` and `batch` payload shape, with `generated_at`, `sou
 | `0`  | Match (intrinsic, instruction, minimum one search result).                                |
 | `1`  | Usage error: unknown value of a filter flag, empty query. Also: no readable catalog.      |
 | `2`  | Query correct, no catalog hit. The parser also exits 2 on a bad flag or missing argument. |
-| `3`  | Ambiguous: multiple exact hits on the same mnemonic.                                      |
+| `3`  | Ambiguous: two or more entries have exactly the query as key, such as `nop` (Arm, x86).   |
 | `10` | Internal error (exception in resolution).                                                 |
 
 ## Skill recipe

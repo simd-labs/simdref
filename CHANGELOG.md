@@ -46,6 +46,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - TUI: a result that contains the query as a whole word ranks first.
 - Shell completion works in `bash`, `zsh` and `fish`.
 - `isa man` shows the lines that start with a period or an apostrophe. `isa install-manpages` gives the short name of a mnemonic to the form that `isa man` shows.
+- `isa llm query fadd` gives each `fadd` of the catalog. It gave only the x87 `FADDP`, because the word alone assembles to that form. The same applies to `movsd`, `fmul`, `sb` and 16 other names.
+- Ten names, such as `fmax` and `min`, are a CUDA intrinsic and an instruction. `isa fmax` prints both, and `--arch`, `--isa` and `--preset` reach the instruction.
 - A damaged catalog gives one message that says to run `isa update`. A damaged `catalog.msgpack` does no harm when the database is good.
 - `annotate` refuses to write on its input file. An output that cannot be written gives one message.
 - A search with 1000 repeated words takes 0.4 s, not 13 s.

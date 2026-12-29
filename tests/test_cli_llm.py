@@ -4,6 +4,8 @@ Uses the shared dev-install catalog at ``data/derived/``; tests that only
 exercise pure helpers (formatters, filter, schema) construct fixtures inline.
 """
 
+import contextlib
+import io
 import json
 import tempfile
 import unittest
@@ -266,19 +268,19 @@ class LlmFilterTests(unittest.TestCase):
                 instructions=list(instructions),
             )
 
-        def instruction(form, details):
+        def instruction(form, details, mnemonic="ADDX", architecture="x86", isa="AVX2"):
             return InstructionRecord(
-                mnemonic="ADDX",
-                form=f"ADDX ({form})",
+                mnemonic=mnemonic,
+                form=f"{mnemonic} ({form})",
                 summary="add",
-                architecture="x86",
-                isa=["AVX2"],
+                architecture=architecture,
+                isa=[isa],
                 arch_details=details,
             )
 
         cls.tmp = tempfile.TemporaryDirectory()
         cls.addClassCleanup(cls.tmp.cleanup)
-        path = Path(cls.tmp.name) / "catalog.db"
+        cls.path = path = Path(cls.tmp.name) / "catalog.db"
         catalog = Catalog(
             intrinsics=[intrinsic(f"add_sse_{i}", "SSE2") for i in range(80)]
             + [intrinsic(f"add_avx_{i}", "AVX2") for i in range(3)]
@@ -286,10 +288,12 @@ class LlmFilterTests(unittest.TestCase):
                 intrinsic("add_a64", "NEON", "A64"),
                 intrinsic("add_a32", "NEON", "v7/A32"),
                 intrinsic("add_timed", "AVX2", instructions=["ADDX (XMM)"]),
+                intrinsic("maxx", "CUDA"),
             ],
             instructions=[
                 instruction("XMM", {"SKL": _slot("measured", "3"), "ZEN4": _slot("modeled", "4")}),
                 instruction("YMM", {}),
+                instruction("D0", {"SKL": _slot("modeled", "2")}, "MAXX", "arm", "NEON"),
             ],
             sources=[],
             generated_at="2026-01-01T00:00:00+00:00",
@@ -322,6 +326,32 @@ class LlmFilterTests(unittest.TestCase):
         other = lambda lines, isa, conn: ["x86:ADDX (XMM)"]  # noqa: E731
         with unittest.mock.patch("simdref.lsp.identity_keys", other):
             self.assertEqual(self.names("ADDX (YMM)"), ["ADDX (YMM)"])
+
+    def test_a_name_wins_over_the_bytes_of_the_same_word(self):
+        """fadd alone assembles to the x87 FADDP; the query asks for each fadd."""
+        other = lambda lines, isa, conn: ["x86:ADDX (XMM)"]  # noqa: E731
+        with unittest.mock.patch("simdref.lsp.identity_keys", other):
+            self.assertEqual(self.names("addx"), ["ADDX (XMM)", "ADDX (YMM)"])
+
+    def test_an_intrinsic_does_not_hide_the_instruction_of_the_same_name(self):
+        self.assertEqual(self.names("maxx"), ["maxx"])
+        self.assertEqual(self.names("maxx", isa=["Arm"]), ["MAXX (D0)"])
+        self.assertEqual(self.names("maxx", arch="SKL"), ["MAXX (D0)"])
+        self.assertEqual(self.names("maxx", isa=["SSE"]), [])
+        detail = cli._build_llm_payload(self.conn, "maxx", 8)["detail"]
+        self.assertEqual(detail, "also an instruction, select it with --isa: Arm")
+        self.assertNotIn("detail", cli._build_llm_payload(self.conn, "add_avx_1", 8))
+        for arch in (None, "SKL"):
+            out = io.StringIO()
+            with (
+                self.subTest(arch=arch),
+                unittest.mock.patch.object(cli, "ensure_runtime", lambda: None),
+                unittest.mock.patch.object(cli, "open_db", lambda: open_db(self.path)),
+                contextlib.redirect_stdout(out),
+            ):
+                self.assertEqual(cli._smart_lookup("maxx", arch=arch), 0)
+                self.assertIn("[MAXX (D0)]", out.getvalue())
+                self.assertEqual("CUDA" in out.getvalue(), arch is None)
 
     def test_outer_spaces_and_bad_bytes_do_not_stop_a_query(self):
         self.assertEqual(self.names(" add_avx_1\n"), ["add_avx_1"])

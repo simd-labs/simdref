@@ -60,6 +60,7 @@ from simdref.display import (
     display_architecture,
     display_isa,
     instruction_query_text,
+    isa_family,
     isa_visible,
     normalize_instruction_query,
     render_intrinsic,
@@ -1008,7 +1009,9 @@ def _smart_lookup(
 
     Exact intrinsic match prints the intrinsic detail and exits 0. Exact
     instruction match prints a plain-text (or JSON) summary and exits 0;
-    ``--arch`` applies to this branch only. Fuzzy hits print the ranked
+    ``--arch`` applies to this branch only. A name that is both, such as
+    ``fmax``, prints both; ``--json`` prints the intrinsic, or the
+    instruction under ``--arch``. Fuzzy hits print the ranked
     search list (or JSON) and exit 0, on a TTY or not. ``--sm`` hides the
     records whose sm floor fails the chosen level. Nothing found opens
     the TUI on a TTY (never under ``--json``) or exits 2 non-interactively.
@@ -1030,16 +1033,15 @@ def _smart_lookup(
         intrinsic = load_intrinsic_from_db(conn, query)
         if intrinsic is not None and not state.matches(intrinsic):
             intrinsic = None
-        if intrinsic is not None and arch is not None:
-            err_console.print("--arch applies to instruction queries only", style="red")
-            return 2
-        if intrinsic is not None:
+        # fmax is a CUDA intrinsic and an Arm instruction.
+        records = [r for r in _find_instructions_fast(query) if state.matches(r)]
+        if intrinsic is not None and arch is None:
             if as_json:
                 typer.echo(json.dumps(asdict(intrinsic), indent=2, default=str))
             else:
                 render_intrinsic(None, intrinsic, conn=conn)
-            return 0
-        records = [r for r in _find_instructions_fast(query) if state.matches(r)]
+            if as_json or not records:
+                return 0
         if records:
             return _print_non_interactive_summary(
                 query, records=records, arch=arch, as_json=as_json
@@ -1605,6 +1607,8 @@ def _llm_format_markdown(payload: dict) -> str:
     mode = payload.get("mode", "search")
     query = payload.get("query", "")
     lines: list[str] = [f"# simdref: {query}", ""]
+    if payload.get("detail"):
+        lines += [payload["detail"], ""]
     if mode == "exact" and payload.get("match_kind") == "intrinsic":
         rec = payload.get("result", {})
         lines.append(f"**Intrinsic:** `{rec.get('intrinsic', '')}`")
@@ -1678,6 +1682,10 @@ def _llm_schema_payload() -> dict:
             "query": {"type": "string"},
             "mode": {"type": "string", "enum": ["exact", "search"]},
             "match_kind": {"type": ["string", "null"], "enum": ["intrinsic", "instruction", None]},
+            "detail": {
+                "type": "string",
+                "description": "Why the results are empty, or what else has the name of the query.",
+            },
             "generated_at": {
                 "type": "string",
                 "description": "ISO-8601 timestamp of the catalog build the answer was derived from.",
@@ -1889,19 +1897,24 @@ def _build_llm_payload(
         return payloads
 
     intrinsic = load_intrinsic_from_db(conn, query_str)
+    named = load_instructions_by_mnemonic_from_db(conn, query_str)
     if intrinsic is not None:
         kept = finish([intrinsic])
+        twins = finish(named)  # fmax is a CUDA intrinsic and an Arm instruction
+        families = sorted({isa_family(isa) for twin in twins for isa in twin["isa"]})
+        note = f"also an instruction, select it with --isa: {', '.join(families)}"
         return {
             "query": query_str,
             "mode": "exact",
-            "match_kind": "intrinsic" if kept else None,
-            **({"result": kept[0]} if kept else {"results": []}),
+            "match_kind": "intrinsic" if kept else "instruction" if twins else None,
+            **({"result": kept[0]} if kept else {"results": twins}),
+            **({"detail": note} if kept and twins else {}),
             **meta,
         }
-    item = load_instruction_from_db(conn, query_str)
-    if item is None or item.mnemonic.casefold() == query_str.casefold():
-        # Not the key of one form. Byte identity wins over the name lookups
-        # below: a full assembly line resolves to the one row its bytes name.
+    item = load_instruction_from_db(conn, query_str) if not named else None
+    if item is None and not named:
+        # Neither a name nor the key of one form. Byte identity wins over the
+        # lookup below: an assembly line resolves to the one row its bytes name.
         from simdref.lsp import NO_CATALOG_ROW, identity_keys
 
         key = identity_keys([query_str], None, conn)[0]
@@ -1918,7 +1931,7 @@ def _build_llm_payload(
                 **meta,
             }
         item = load_instruction_from_db(conn, key) if key else None
-    instructions = [item] if item is not None else _find_instructions_fast(query_str)
+    instructions = named or ([item] if item is not None else _find_instructions_fast(query_str))
     if instructions:
         return {
             "query": query_str,
