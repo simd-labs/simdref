@@ -615,7 +615,7 @@ def _latency_pair_hover_lines(item) -> list[str]:
     has a latency value, uses the first core that carries pair data. A
     record without pair data adds no line at all.
     """
-    core = best_latency_labeled(item.arch_details).core
+    core = best_latency_labeled(item.arch_details, operands=item.operand_details).core
     if not core:
         for candidate, candidate_details in item.arch_details.items():
             if latency_pair_text(candidate_details, item.operand_details):

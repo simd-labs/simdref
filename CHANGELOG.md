@@ -35,6 +35,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `annotate` reads files that are not UTF-8, and U+2028 or a form feed in a comment does not end the line.
 - `annotate` picks the broadcast form for `BCST` operands of Intel-syntax GNU listings.
 - `annotate` shows the loop throughput, as the timing table does. The best CPI in search results is a value of that table: before, 3255 of 18428 instruction forms showed a lower value, such as 0.17 for `ADC (AL, I8)`.
+- The best latency in search results, hover and `isa llm` is a value of the timing table. Before, 7079 of 24615 instruction forms showed a lower value, such as 0 for `BSF`.
+- `annotate` without `--arch` averages the latency that the timing table shows for each core. Before, it used one operand pair of each core, so `POPCNT (R64, R64)` showed 1.12 cycles, not 2.64.
+- LSP: hover on `_rdrand32_step` and 13 other intrinsics with a word as latency does not stop with an error.
 - `annotate` names the `B.CS` and `B.CC` rows for the GCC spellings `bcs` and `bcc`.
 - The command line and the TUI show bracketed catalog text such as `[tu]` and `vs2[i]` as written.
 - TUI: a query or a record that contains `[/x]` does not end the program.

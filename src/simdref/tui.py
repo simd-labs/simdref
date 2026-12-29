@@ -507,13 +507,17 @@ def _attach_row_badges(conn: sqlite3.Connection, results: list[SearchResult]) ->
                     record = load_instruction_from_db(conn, key)
                     cache[key] = record
                 if record is not None:
-                    lat, cpi = variant_perf_summary(record.arch_details, record_iclass(record))
+                    lat, cpi = variant_perf_summary(
+                        record.arch_details, record_iclass(record), record.operand_details
+                    )
                     break
         else:
             item = load_instruction_from_db(conn, result.key)
             if item is None:
                 continue
-            lat, cpi = variant_perf_summary(item.arch_details, record_iclass(item))
+            lat, cpi = variant_perf_summary(
+                item.arch_details, record_iclass(item), item.operand_details
+            )
         arch = display_architecture(item.architecture)
         isa = display_isa(item.isa)
         # The web renders the ISA badge only when it differs from the arch.

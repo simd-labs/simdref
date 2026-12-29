@@ -95,10 +95,8 @@ class SurfaceParityTests(unittest.TestCase):
         self.assertEqual(row["LAT"], "7")
         self.assertEqual(row["CPI"], "0.50")
 
-    def test_lsp_aggregation_matches_rule(self):
-        # lsp.py displays best_latency / best_cpi over linked variants: the
-        # smallest value over every pair and core, not the per-row pick.
-        self.assertEqual(best_latency(_arch_details()), "3")
+    def test_best_value_is_a_value_of_the_table(self):
+        self.assertEqual(best_latency(_arch_details()), "7")
         self.assertEqual(best_cpi(_arch_details()), "0.50")
 
     def test_web_export_rows_match_rule(self):

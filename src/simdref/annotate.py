@@ -1225,8 +1225,7 @@ def _latency_for(
 ) -> list[str]:
     # One value per row: the largest latency over the read-operand pairs
     # (simdref#65), never the first listed pair.
-    # Without operands (arch_perf, aggregate_perf) the old first-value pick stays.
-    bounds = None if operands is None else perf.latency_bounds(details, operands)
+    bounds = perf.latency_bounds(details, operands)
     if bounds is None:
         # No read-start pair has data (KMOVQ (M64, K)): keep the old first value.
         return perf.latency_cycle_values(details.get("latencies") or [])
@@ -1304,7 +1303,7 @@ def aggregate_perf(
         cpis: list[float] = []
         archs: list[str] = []
         for core, details in arch_details.items():
-            lat = _per_arch_value(details, _latency_for)
+            lat = arch_latency(record, core)
             cpi = _cpi_bounds(details, iclass)[1]
             # Each value joins the bucket of its own source: a borrowed
             # latency counts as its donor's kind, never as the owner's.
@@ -1378,7 +1377,7 @@ def arch_perf(record: InstructionRecord, arch: str) -> tuple[float | None, float
 
     details = (record.arch_details or {}).get(arch) or {}
     iclass = perf.record_iclass(record)
-    lat = _per_arch_value(details, _latency_for)
+    lat = arch_latency(record, arch)
     cpi = _cpi_bounds(details, iclass)[1]
     return lat, cpi, slot_kind_label(details)
 
@@ -1478,7 +1477,6 @@ def format_annotation(
         uops_frag = ""
         if arch is not None:
             lat, cpi, kind = arch_perf(record, arch)
-            lat = arch_latency(record, arch)
             lat_text = fmt_arch_latency(record, arch, lat)
             cpi_text = fmt_arch_cpi(record, arch, cpi)
             tag = arch_perf_tag(arch, lat, cpi, kind)
@@ -1604,7 +1602,6 @@ def _row_fields(record: InstructionRecord, opts: AnnotateOptions) -> dict[str, A
     )
     if opts.arch is not None:
         lat_val, cpi_val, _ = arch_perf(record, opts.arch)
-        lat_val = arch_latency(record, opts.arch)
         archs_used: list[str] = [opts.arch] if (opts.arch in (record.arch_details or {})) else []
     else:
         lat_val, cpi_val = summary.latency, summary.cpi

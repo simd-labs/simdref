@@ -230,7 +230,9 @@ def _isa_config() -> dict:
 def _instr_perf_map(catalog: Catalog) -> dict[str, tuple[str, str]]:
     perf: dict[str, tuple[str, str]] = {}
     for item in catalog.instructions:
-        lat, cpi = variant_perf_summary(item.arch_details, record_iclass(item))
+        lat, cpi = variant_perf_summary(
+            item.arch_details, record_iclass(item), item.operand_details
+        )
         perf[item.db_key] = (lat, cpi)
     return perf
 

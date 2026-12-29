@@ -139,7 +139,8 @@ def intrinsic_perf_summary_runtime(
     if not linked:
         return "-", "-"
     perf_pairs = [
-        variant_perf_summary(record.arch_details, record_iclass(record)) for record in linked
+        variant_perf_summary(record.arch_details, record_iclass(record), record.operand_details)
+        for record in linked
     ]
     # A row without a plain number gives its "min-max" range; the low end is the best.
     # A core can also have a word such as "variable" or "ucode" as its latency.

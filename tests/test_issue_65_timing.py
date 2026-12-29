@@ -12,7 +12,7 @@ from dataclasses import replace
 import pytest
 
 from simdref import annotate as annotate_mod
-from simdref import cli, queries
+from simdref import cli, lsp, perf, queries
 from simdref.annotate import (
     AnnotateOptions,
     _drop_rows,
@@ -22,7 +22,7 @@ from simdref.annotate import (
     format_annotation,
 )
 from simdref.display import measurement_rows
-from simdref.models import InstructionRecord
+from simdref.models import InstructionRecord, IntrinsicRecord
 
 
 class _FakeConn:
@@ -107,6 +107,16 @@ POPCNT_R64_R64_ICL = _record(
 
 def test_m7_write_only_destination_pair_is_skipped():
     assert arch_latency(POPCNT_R64_R64_ICL, "ICL") == 3.0
+
+
+@pytest.mark.parametrize(("record", "latency"), [(ADD_R64_M64_SKL, 6.0), (POPCNT_R64_R64_ICL, 3.0)])
+def test_average_and_best_use_the_latency_of_the_pinned_row(record, latency):
+    (core,) = record.arch_details
+    assert annotate_mod.arch_perf(record, core)[0] == latency
+    assert aggregate_perf(record).latency == latency
+    best, _ = perf.variant_perf_summary(record.arch_details, None, record.operand_details)
+    assert float(best) == latency
+    assert cli._llm_instruction_payload(record)["lat"] == best
 
 
 # VCVTSI2SS (XMM, XMM, R32) on ZEN4: xmm pair 0, r32 pair 8 (upper bound).
@@ -336,6 +346,16 @@ def test_an_intrinsic_with_a_word_for_its_latency(monkeypatch, pairs, expected):
     )
     monkeypatch.setattr(queries, "variant_perf_summary", lambda *_: next(rows))
     assert queries.intrinsic_perf_summary_runtime(None, None, {}) == expected
+
+
+def test_hover_of_an_intrinsic_with_a_word_for_its_latency(monkeypatch):
+    # RDRAND has "variable" on some cores and no number on the others.
+    rdrand = _record("RDRAND (R32)", [_reg(1, r=False, w=True)], "ZEN2", [{"cycles": "variable"}])
+    intrinsic = IntrinsicRecord(name="_rdrand32_step", signature="", description="", header="")
+    monkeypatch.setattr(lsp, "load_intrinsic_from_db", lambda *_: intrinsic)
+    monkeypatch.setattr(queries, "linked_instruction_records", lambda *_, **__: [rdrand])
+    body = lsp._hover_markdown(None, "_rdrand32_step")
+    assert "Performance: best latency variable cycles, best cycle/instr 0.50" in body
 
 
 # XOR (R32, R32) on SKX: uops.info times "xor eax, eax" apart in *_same_reg.

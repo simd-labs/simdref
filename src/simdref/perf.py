@@ -19,6 +19,7 @@ from __future__ import annotations
 from typing import Any, NamedTuple
 
 from simdref.perf_sources.cores import core_architecture
+from simdref.perf_sources.merge import field_kind
 
 # x86 vendor sets mirror the web's current labels so old rows keep the same
 # group names. Non-x86 cores group by architecture, never by a fixed vendor.
@@ -75,18 +76,6 @@ def _is_numeric(value: str) -> bool:
         return False
     parts = value.split(".", 1)
     return all(p.isdigit() for p in parts) and parts[0] != ""
-
-
-def _source_kind(details: dict[str, Any]) -> str:
-    """Return the provenance kind for an ``arch_details`` entry.
-
-    Defaults to ``"measured"`` when unset so legacy uops.info rows carry
-    the correct label without migration.
-    """
-    kind = details.get("source_kind")
-    if kind in ("measured", "modeled"):
-        return kind
-    return "measured"
 
 
 def latency_cycle_values(latencies: list[dict[str, Any]]) -> list[str]:
@@ -299,24 +288,27 @@ def _cpi_values(details: dict[str, Any], iclass: str | None = None) -> list[str]
 def _best_labeled(
     arch_details: dict[str, dict[str, Any]],
     value_fn,
+    field: str,
     kind_filter: str | None = None,
 ) -> PerfValue:
     """Return the lowest numeric value across arch entries, with provenance.
 
     *value_fn* is called on each ``details`` dict and must return a list of
-    candidate cycle-count strings. When *kind_filter* is ``"measured"`` or
-    ``"modeled"`` only entries with that ``source_kind`` are considered.
+    candidate cycle-count strings. A ``"MIN-MAX"`` range counts with its MAX.
+    When *kind_filter* is ``"measured"`` or ``"modeled"`` only entries whose
+    *field* has that kind are considered.
     """
     best: tuple[float, str, str, str] | None = None
     first_non_numeric: PerfValue | None = None
     for core, details in arch_details.items():
-        kind = _source_kind(details)
+        kind = field_kind(details, field)
         if kind_filter is not None and kind != kind_filter:
             continue
         for value in value_fn(details):
             value_str = str(value)
-            if _is_numeric(value_str):
-                numeric = float(value_str)
+            high = value_str.rpartition("-")[2]
+            if _is_numeric(high):
+                numeric = float(high)
                 if best is None or numeric < best[0]:
                     best = (numeric, value_str, kind, core)
             elif first_non_numeric is None:
@@ -331,8 +323,9 @@ def _best_labeled(
 def best_latency_labeled(
     arch_details: dict[str, dict[str, Any]],
     kind_filter: str | None = None,
+    operands: list[dict[str, Any]] | None = None,
 ) -> PerfValue:
-    """Lowest latency across arch entries, as a :class:`PerfValue`.
+    """Lowest LAT of :func:`perf_row_values` across arch entries.
 
     Prefers measured rows: if any measured row exposes a numeric latency
     it is picked over all modeled rows. Pass ``kind_filter="modeled"`` to
@@ -340,14 +333,15 @@ def best_latency_labeled(
     """
 
     def lat_values(details: dict[str, Any]) -> list[str]:
-        return latency_cycle_values(details.get("latencies") or [])
+        lat, _ = perf_row_values(details, operands)
+        return [] if lat == "-" else [lat]
 
     if kind_filter is None:
-        measured = _best_labeled(arch_details, lat_values, kind_filter="measured")
+        measured = _best_labeled(arch_details, lat_values, "latencies", kind_filter="measured")
         if measured.value != "-":
             return measured
-        return _best_labeled(arch_details, lat_values, kind_filter="modeled")
-    return _best_labeled(arch_details, lat_values, kind_filter=kind_filter)
+        return _best_labeled(arch_details, lat_values, "latencies", kind_filter="modeled")
+    return _best_labeled(arch_details, lat_values, "latencies", kind_filter=kind_filter)
 
 
 def best_cpi_labeled(
@@ -365,19 +359,21 @@ def best_cpi_labeled(
         return _cpi_values(details, iclass)
 
     if kind_filter is None:
-        measured = _best_labeled(arch_details, cpi_values, kind_filter="measured")
+        measured = _best_labeled(arch_details, cpi_values, "cpi", kind_filter="measured")
         if measured.value != "-":
             return measured
-        return _best_labeled(arch_details, cpi_values, kind_filter="modeled")
-    return _best_labeled(arch_details, cpi_values, kind_filter=kind_filter)
+        return _best_labeled(arch_details, cpi_values, "cpi", kind_filter="modeled")
+    return _best_labeled(arch_details, cpi_values, "cpi", kind_filter=kind_filter)
 
 
-def best_latency(arch_details: dict[str, dict[str, Any]]) -> str:
+def best_latency(
+    arch_details: dict[str, dict[str, Any]], operands: list[dict[str, Any]] | None = None
+) -> str:
     """Return the best (lowest) latency across all microarchitectures.
 
     Prefers measured rows over modeled rows (see :func:`best_latency_labeled`).
     """
-    return best_latency_labeled(arch_details).value
+    return best_latency_labeled(arch_details, operands=operands).value
 
 
 def best_cpi(arch_details: dict[str, dict[str, Any]], iclass: str | None = None) -> str:
@@ -389,22 +385,12 @@ def best_cpi(arch_details: dict[str, dict[str, Any]], iclass: str | None = None)
 
 
 def variant_perf_summary(
-    arch_details: dict[str, dict[str, Any]], iclass: str | None = None
-) -> tuple[str, str]:
-    """Return ``(best_latency, best_cpi)`` strings for a single variant."""
-    return best_latency(arch_details), best_cpi(arch_details, iclass)
-
-
-def variant_perf_summary_labeled(
     arch_details: dict[str, dict[str, Any]],
     iclass: str | None = None,
-) -> tuple[PerfValue, PerfValue]:
-    """Return labeled ``(latency, cpi)`` for a single variant.
-
-    Each element carries its ``source_kind`` and originating ``core`` so
-    renderers can show "(measured, SKL)" / "(modeled, neoverse-n1)" suffixes.
-    """
-    return best_latency_labeled(arch_details), best_cpi_labeled(arch_details, iclass=iclass)
+    operands: list[dict[str, Any]] | None = None,
+) -> tuple[str, str]:
+    """Return ``(best_latency, best_cpi)`` strings for a single variant."""
+    return best_latency(arch_details, operands), best_cpi(arch_details, iclass)
 
 
 def perf_row_values(details: dict[str, Any], operands=None) -> tuple[str, str]:

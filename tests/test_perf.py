@@ -13,7 +13,6 @@ from simdref.perf import (
     best_numeric,
     latency_cycle_values,
     variant_perf_summary,
-    variant_perf_summary_labeled,
 )
 
 
@@ -93,7 +92,7 @@ class PerfTests(unittest.TestCase):
         self.assertEqual(best_latency_labeled(arch_details).value, "13-15")
         lat, _ = variant_perf_summary(arch_details)
         self.assertEqual(lat, "13-15")
-        self.assertEqual(_per_arch_value(details, _latency_for), 13.0)
+        self.assertEqual(_per_arch_value(details, _latency_for), 15.0)
 
     def test_best_numeric_picks_smallest(self):
         self.assertEqual(best_numeric(["5", "3", "7"]), "3")
@@ -184,6 +183,25 @@ class LabeledPerfTests(unittest.TestCase):
         result = best_latency_labeled(arch_details)
         self.assertEqual(result, PerfValue("5", "measured", "A64FX"))
 
+    def test_borrowed_value_keeps_the_kind_of_its_source(self):
+        arch_details = {
+            "SKL": {
+                "latencies": [{"cycles": "1"}],
+                "latency_source": "llvm-mca",
+                "source_kind": "measured",
+            },
+            "ZEN4": {"latencies": [{"cycles": "2"}], "source_kind": "measured"},
+        }
+        self.assertEqual(best_latency_labeled(arch_details), PerfValue("2", "measured", "ZEN4"))
+
+    def test_range_counts_with_its_slow_end(self):
+        arch_details = {
+            "SKL": {"latencies": [{"min_cycles": "5", "max_cycles": "90"}]},
+            "ZEN4": {"latencies": [{"min_cycles": "10", "max_cycles": "18"}]},
+            "ZEN1": {"latencies": [{"cycles": "46"}]},
+        }
+        self.assertEqual(best_latency(arch_details), "10-18")
+
     def test_legacy_entries_default_to_measured(self):
         arch_details = {"SKL": {"latencies": [{"cycles": "4"}]}}
         result = best_latency_labeled(arch_details)
@@ -220,18 +238,6 @@ class LabeledPerfTests(unittest.TestCase):
         }
         self.assertEqual(best_latency(arch_details), "4")
         self.assertEqual(best_cpi(arch_details), "-")
-
-    def test_variant_perf_summary_labeled(self):
-        arch_details = {
-            "SKL": {
-                "latencies": [{"cycles": "4"}],
-                "measurement": {"TP_loop": "1.0"},
-                "source_kind": "measured",
-            },
-        }
-        lat, cpi = variant_perf_summary_labeled(arch_details)
-        self.assertEqual(lat, PerfValue("4", "measured", "SKL"))
-        self.assertEqual(cpi, PerfValue("1.0", "measured", "SKL"))
 
     def test_non_numeric_fallback_labeled(self):
         arch_details = {

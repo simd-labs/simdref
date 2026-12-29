@@ -123,6 +123,7 @@ class BareIntrinsicQueryTests(unittest.TestCase):
         class FakeRecord:
             isa = ["SSE2"]
             arch_details = {}
+            operand_details = []
             architecture = "x86"
             summary = "s"
 

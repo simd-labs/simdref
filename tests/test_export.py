@@ -116,7 +116,7 @@ def test_latency_index_matches_catalog_db(latency_index_and_db):
         for key in sample:
             record = load_instruction_from_db(conn, key)
             assert record is not None, f"{key!r} missing from catalog.db"
-            lat, cpi = variant_perf_summary(record.arch_details)
+            lat, cpi = variant_perf_summary(record.arch_details, None, record.operand_details)
             assert latency_index[key] == {"lat": lat, "cpi": cpi}, key
     finally:
         conn.close()
@@ -129,7 +129,7 @@ def test_latency_index_corruption_is_caught(latency_index_and_db):
     try:
         key = next(iter(latency_index))
         record = load_instruction_from_db(conn, key)
-        lat, cpi = variant_perf_summary(record.arch_details)
+        lat, cpi = variant_perf_summary(record.arch_details, None, record.operand_details)
         corrupted = dict(latency_index[key])
         corrupted["lat"] = corrupted["lat"] + "-corrupted"
         assert corrupted != {"lat": lat, "cpi": cpi}

@@ -19,10 +19,9 @@ from simdref.operands import (
     is_int_literal,
     strip_braces,
 )
-from simdref.perf import best_cpi, best_latency, record_iclass
 from simdref.ptx import pick_form as _ptx_pick_form
 from simdref.ptx import pick_spelling as _ptx_pick_spelling
-from simdref.queries import linked_instruction_records
+from simdref.queries import intrinsic_perf_summary_runtime
 from simdref.regtable import reg_has, reg_rows, reg_width
 from simdref.search import search_records
 from simdref.storage import (
@@ -1368,29 +1367,14 @@ def _hover_markdown(
             lines.append(" | ".join(meta))
         if intrinsic.instructions:
             lines.append(f"Instructions: {', '.join(intrinsic.instructions[:6])}")
-        linked = linked_instruction_records(None, intrinsic, conn=conn)
-        if linked:
-            latencies = [
-                best_latency(item.arch_details)
-                for item in linked
-                if best_latency(item.arch_details) != "-"
-            ]
-            throughputs = [
-                best_cpi(item.arch_details, record_iclass(item))
-                for item in linked
-                if best_cpi(item.arch_details, record_iclass(item)) != "-"
-            ]
-            perf = []
-            if latencies:
-                perf.append(
-                    f"best latency {min(latencies, key=lambda value: float(value.partition('-')[0]))} cycles"
-                )
-            if throughputs:
-                perf.append(
-                    f"best cycle/instr {min(throughputs, key=lambda value: float(value.partition('-')[0]))}"
-                )
-            if perf:
-                lines.append("Performance: " + ", ".join(perf))
+        lat, cpi = intrinsic_perf_summary_runtime(conn, intrinsic, {})
+        perf = []
+        if lat != "-":
+            perf.append(f"best latency {lat} cycles")
+        if cpi != "-":
+            perf.append(f"best cycle/instr {cpi}")
+        if perf:
+            lines.append("Performance: " + ", ".join(perf))
         return "\n\n".join(lines)
 
     if not allow_instruction:

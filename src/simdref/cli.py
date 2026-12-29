@@ -816,7 +816,9 @@ def _intrinsic_operation_text(intrinsic) -> str:
 
 
 def _llm_instruction_payload(item) -> dict:
-    lat, cpi = variant_perf_summary(item.arch_details, perf.record_iclass(item))
+    lat, cpi = variant_perf_summary(
+        item.arch_details, perf.record_iclass(item), item.operand_details
+    )
     return {
         "query": item.key,
         "intrinsic": item.linked_intrinsics,
@@ -954,7 +956,9 @@ def _print_search_results_runtime(
             if item is not None:
                 arch = display_architecture(item.architecture)
                 isa = display_isa(item.isa)
-                lat, cpi = variant_perf_summary(item.arch_details, perf.record_iclass(item))
+                lat, cpi = variant_perf_summary(
+                    item.arch_details, perf.record_iclass(item), item.operand_details
+                )
         elif result.kind == "intrinsic":
             item = intrinsic_map.get(result.key)
             if item is not None:
@@ -1097,7 +1101,6 @@ def _print_non_interactive_summary(
     """
     from simdref.annotate import (
         aggregate_perf,
-        arch_latency,
         arch_perf,
         arch_perf_tag,
         collect_ports,
@@ -1146,7 +1149,6 @@ def _print_non_interactive_summary(
                 if core is None:
                     continue
                 lat, cpi, _ = arch_perf(rec, core)
-                lat = arch_latency(rec, core)
                 ports = collect_ports(rec, arch=core, archs_used=[core])
                 details = (rec.arch_details or {}).get(core) or {}
                 entry = {
@@ -1186,7 +1188,6 @@ def _print_non_interactive_summary(
             typer.echo(f"  {rec.summary.strip()}")
         if canonical_arch is not None:
             lat, cpi, kind = arch_perf(rec, canonical_arch)
-            lat = arch_latency(rec, canonical_arch)
             ports = collect_ports(rec, arch=canonical_arch, archs_used=[canonical_arch])
             ports_str = ",".join(ports) if ports else "-"
             tag = arch_perf_tag(canonical_arch, lat, cpi, kind)
