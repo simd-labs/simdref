@@ -135,7 +135,7 @@ class BareIntrinsicQueryTests(unittest.TestCase):
         captured_json: list = []
         with (
             unittest.mock.patch.object(
-                cli, "_search_runtime", lambda conn, q, limit=20: (rows, {}, inv_map)
+                cli, "_search_runtime", lambda conn, q, **kw: (rows, {}, inv_map)
             ),
             unittest.mock.patch.object(cli, "isa_visible", lambda isa, show_fp16=False: True),
             unittest.mock.patch.object(
@@ -210,18 +210,7 @@ class BareQueryEdgeTests(unittest.TestCase):
         the command must exit 2, not print an empty table."""
         from simdref import cli
 
-        # Stub the search to return a result whose ISA is hidden by default.
-        class FakeRecord:
-            isa = ["BF16"]
-            arch_details = {}
-            architecture = "x86"
-            summary = "s"
-
-        fake = cli.SearchResult(kind="instruction", key="k", title="t", subtitle="s", score=0.0)
         with (
-            unittest.mock.patch.object(
-                cli, "_search_runtime", lambda conn, q, limit=20: ([fake], {}, {"k": FakeRecord()})
-            ),
             unittest.mock.patch.object(cli, "isa_visible", lambda isa, show_fp16=False: False),
             unittest.mock.patch.object(cli.sys.stdin, "isatty", return_value=False),
             unittest.mock.patch.object(cli.sys.stdout, "isatty", return_value=False),

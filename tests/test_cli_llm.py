@@ -5,23 +5,27 @@ exercise pure helpers (formatters, filter, schema) construct fixtures inline.
 """
 
 import json
+import tempfile
 import unittest
+import unittest.mock
+from pathlib import Path
 
 from typer.testing import CliRunner
 
+from simdref import cli
 from simdref.cli import (
     LLM_EXIT_AMBIGUOUS,
     LLM_EXIT_MATCH,
     LLM_EXIT_NO_MATCH,
     LLM_EXIT_USAGE,
     _llm_exit_code,
-    _llm_filter_records,
     _llm_format_markdown,
     _llm_schema_payload,
     _record_has_source_kind,
     app,
 )
-from simdref.storage import CATALOG_PATH, SQLITE_PATH
+from simdref.models import Catalog, InstructionRecord, IntrinsicRecord
+from simdref.storage import CATALOG_PATH, SQLITE_PATH, build_sqlite, open_db
 
 
 runner = CliRunner()
@@ -43,22 +47,6 @@ class LlmPureHelperTests(unittest.TestCase):
             "results": [{"query": "add"}, {"query": "add"}],
         }
         self.assertEqual(_llm_exit_code(payload), LLM_EXIT_AMBIGUOUS)
-
-    def test_filter_records_by_isa_family(self):
-        records = [
-            {"intrinsic": "a", "isa": ["AVX512F"]},
-            {"intrinsic": "b", "isa": ["NEON"]},
-        ]
-        kept = _llm_filter_records(records, isa=["Arm"], category=None)
-        self.assertEqual([r["intrinsic"] for r in kept], ["b"])
-
-    def test_filter_records_by_category(self):
-        records = [
-            {"intrinsic": "a", "isa": ["SSE"], "category": "Arithmetic"},
-            {"intrinsic": "b", "isa": ["SSE"], "category": "Logical"},
-        ]
-        kept = _llm_filter_records(records, isa=None, category=["Logical"])
-        self.assertEqual([r["intrinsic"] for r in kept], ["b"])
 
     def test_format_markdown_includes_intrinsic_fields(self):
         payload = {
@@ -232,25 +220,17 @@ class LlmSourceKindFilterTests(unittest.TestCase):
         rec = {"arch_details": {"SKL": {"latency": "4"}}}
         self.assertTrue(_record_has_source_kind(rec, "measured"))
 
-    def test_filter_records_by_source_kind(self):
-        records = [
-            {"intrinsic": "a", "arch_details": {"SKL": {"source_kind": "measured"}}},
-            {"intrinsic": "b", "arch_details": {"SKL": {"source_kind": "modeled"}}},
-        ]
-        kept = _llm_filter_records(records, isa=None, category=None, source_kind="modeled")
-        self.assertEqual([r["intrinsic"] for r in kept], ["b"])
-
-    def test_filter_records_any_source_kind_passes_through(self):
-        records = [{"intrinsic": "a", "arch_details": {"SKL": {"source_kind": "measured"}}}]
-        kept = _llm_filter_records(records, isa=None, category=None, source_kind="any")
-        self.assertEqual(kept, records)
-
     def test_record_has_source_kind_via_slim_field(self):
         # Bug C regression: instruction payloads from `_llm_instruction_payload`
         # don't carry `arch_details` — they expose a slim `source_kinds` list.
         rec = {"query": "xor", "source_kinds": ["measured"]}
         self.assertTrue(_record_has_source_kind(rec, "measured"))
         self.assertFalse(_record_has_source_kind(rec, "modeled"))
+
+    def test_a_mixed_payload_holds_both_kinds(self):
+        rec = {"query": "xor", "source_kinds": ["mixed"]}
+        self.assertTrue(_record_has_source_kind(rec, "measured"))
+        self.assertTrue(_record_has_source_kind(rec, "modeled"))
 
     def test_llm_batch_measured_filter_keeps_bare_mnemonic_matches(self):
         # End-to-end: a bare mnemonic dispatched through `_find_instructions_fast`
@@ -263,6 +243,109 @@ class LlmSourceKindFilterTests(unittest.TestCase):
         self.assertEqual(len(lines), 1)
         rec = json.loads(lines[0])
         self.assertEqual(rec["status"], "match", rec)
+
+
+def _slot(kind: str, latency: str) -> dict:
+    return {"source_kind": kind, "latencies": [{"cycles": latency}], "measurement": {"TP": "1"}}
+
+
+class LlmFilterTests(unittest.TestCase):
+    """The filters on a catalog with 80 rows that rank above the wanted ones."""
+
+    @classmethod
+    def setUpClass(cls):
+        def intrinsic(name, isa, supported="", instructions=()):
+            return IntrinsicRecord(
+                name=name,
+                signature=f"void {name}(void)",
+                description="add",
+                header="x.h",
+                architecture="arm" if supported else "x86",
+                isa=[isa],
+                metadata={"supported_architectures": supported} if supported else {},
+                instructions=list(instructions),
+            )
+
+        def instruction(form, details):
+            return InstructionRecord(
+                mnemonic="ADDX",
+                form=f"ADDX ({form})",
+                summary="add",
+                architecture="x86",
+                isa=["AVX2"],
+                arch_details=details,
+            )
+
+        cls.tmp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls.tmp.cleanup)
+        path = Path(cls.tmp.name) / "catalog.db"
+        catalog = Catalog(
+            intrinsics=[intrinsic(f"add_sse_{i}", "SSE2") for i in range(80)]
+            + [intrinsic(f"add_avx_{i}", "AVX2") for i in range(3)]
+            + [
+                intrinsic("add_a64", "NEON", "A64"),
+                intrinsic("add_a32", "NEON", "v7/A32"),
+                intrinsic("add_timed", "AVX2", instructions=["ADDX (XMM)"]),
+            ],
+            instructions=[
+                instruction("XMM", {"SKL": _slot("measured", "3"), "ZEN4": _slot("modeled", "4")}),
+                instruction("YMM", {}),
+            ],
+            sources=[],
+            generated_at="2026-01-01T00:00:00+00:00",
+        )
+        build_sqlite(catalog, path)
+        cls.conn = open_db(path)
+        cls.addClassCleanup(cls.conn.close)
+
+    def names(self, query="add", limit=8, preset=None, isa=None, source_kind="any", arch=None):
+        state, kind = cli._filters_or_exit(preset, isa, source_kind)
+        with unittest.mock.patch.object(cli, "_find_instructions_fast", lambda query: []):
+            payload = cli._build_llm_payload(self.conn, query, limit, state, kind, arch)
+        return [r["query"] for r in payload.get("results", [payload.get("result")])]
+
+    def test_filters_act_before_the_limit(self):
+        self.assertEqual(len(self.names(isa=["AVX"], limit=2)), 2)
+        timed = {"ADDX (XMM)", "add_timed"}
+        self.assertEqual(set(self.names(arch="SKL", limit=2)), timed)
+        self.assertEqual(set(self.names(source_kind="measured", limit=2)), timed)
+
+    def test_arm_presets_keep_their_instruction_set(self):
+        self.assertEqual(self.names(preset="arm32"), ["add_a32"])
+        self.assertEqual(self.names(preset="arm64"), ["add_a64"])
+
+    def test_source_kind_judges_the_pinned_core(self):
+        self.assertEqual(self.names("add_timed", arch="ZEN4", source_kind="modeled"), ["add_timed"])
+        self.assertEqual(self.names("add_timed", arch="ZEN4", source_kind="measured"), [])
+
+    def test_a_catalog_key_wins_over_the_bytes_of_the_same_text(self):
+        other = lambda lines, isa, conn: ["x86:ADDX (XMM)"]  # noqa: E731
+        with unittest.mock.patch("simdref.lsp.identity_keys", other):
+            self.assertEqual(self.names("ADDX (YMM)"), ["ADDX (YMM)"])
+
+    def test_outer_spaces_and_bad_bytes_do_not_stop_a_query(self):
+        self.assertEqual(self.names(" add_avx_1\n"), ["add_avx_1"])
+        self.assertEqual(self.names("add_avx_1 \udcff"), ["add_avx_1"])
+
+    def test_an_unknown_filter_value_is_a_usage_error(self):
+        for args in (
+            ["query", "add", "--isa", "sse"],
+            ["query", "add", "--source-kind", "best"],
+            ["query", " "],
+            ["batch", "--isa", "sse"],
+            ["batch", "--source-kind", "best"],
+            ["list", "--pattern", "add*", "--isa", "sse"],
+        ):
+            with self.subTest(args=args):
+                result = runner.invoke(app, ["llm", *args], input="add\n")
+                self.assertEqual(result.exit_code, LLM_EXIT_USAGE, result.output)
+
+    def test_schema_allows_the_values_of_the_catalog(self):
+        result = _llm_schema_payload()["properties"]["result"]["properties"]
+        kinds = result["timing"]["additionalProperties"]["properties"]["source_kind"]["enum"]
+        self.assertIn("mixed", kinds)
+        refs = result["instruction_refs"]["items"]["properties"]
+        self.assertEqual(refs["match_count"]["type"], ["integer", "string"])
 
 
 if __name__ == "__main__":

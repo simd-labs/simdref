@@ -162,7 +162,7 @@ class TestNoCatalogRow:
         monkeypatch.setattr(cli_mod, "_find_instructions_fast", _fail("the old name lookup ran"))
         monkeypatch.setattr(cli_mod, "_search_runtime", _fail("the old search ran"))
         try:
-            payload = cli_mod._build_llm_payload(conn, REG_REG[0], 8, None, None, None)
+            payload = cli_mod._build_llm_payload(conn, REG_REG[0], 8)
         finally:
             conn.close()
         assert payload["mode"] == "exact"

@@ -66,11 +66,19 @@ from simdref.display import (
     render_search_results,
 )
 from simdref import __version__
+from simdref.filters import (
+    ARCH_PRESETS,
+    ISA_FAMILY_ORDER,
+    FilterSpec,
+    FilterState,
+    isa_chosen,
+)
 from simdref.ingest import build_catalog
 from simdref.ingest_sources import (
     refresh_local_arm_a64_archive,
 )
 from simdref.manpages import write_manpages
+from simdref.models import IntrinsicRecord
 from simdref import perf
 from simdref.perf import variant_perf_summary
 from simdref.ptx import pick_spelling as _ptx_pick_spelling
@@ -98,6 +106,7 @@ from simdref.storage import (
     load_intrinsic_from_db,
     load_instructions_by_arch_from_db,
     load_instructions_by_mnemonic_from_db,
+    merge_intrinsic_rows,
     open_db,
     read_installed_version_stamp,
     save_catalog,
@@ -645,13 +654,35 @@ def _maybe_auto_update_for_version_change() -> None:
         # Keep the old stamp so the next invocation retries the download.
 
 
+def _clean_query(text: str) -> str:
+    """*text* without outer spaces and without bytes that are not UTF-8."""
+    return text.encode("utf-8", "replace").decode().strip()
+
+
 def _search_runtime(
-    conn, query: str, limit: int = 20
+    conn, query: str, limit: int = 20, *, families=None, keep=lambda record: True
 ) -> tuple[list[SearchResult], dict[str, object], dict[str, object]]:
+    """Ranked results for *query*, and their records by name and by key.
+
+    *families* and *keep* act before the cut to *limit*: more candidates are
+    read until enough of them pass or the catalog has no more.
+    """
+    spec = FilterSpec()
     candidate_limit = max(limit * 6, 60)
-    intrinsics = search_intrinsic_candidates_from_db(conn, query, limit=candidate_limit)
-    instructions = search_instruction_candidates_from_db(conn, query, limit=candidate_limit)
-    results = search_records(intrinsics, instructions, query, limit=limit)
+    while True:
+        found = [
+            search(conn, query, limit=candidate_limit, filter_spec=spec, enabled_families=families)
+            for search in (
+                search_intrinsic_candidates_from_db,
+                search_instruction_candidates_from_db,
+            )
+        ]
+        intrinsics, instructions = ([r for r in rows if keep(r)] for rows in found)
+        intrinsics = merge_intrinsic_rows(intrinsics)
+        results = search_records(intrinsics, instructions, query, limit=limit)
+        if len(results) >= limit or max(map(len, found)) < candidate_limit:
+            break
+        candidate_limit *= 4
     intrinsic_map = {item.name: item for item in intrinsics}
     instruction_map = {item.db_key: item for item in instructions}
     return results, intrinsic_map, instruction_map
@@ -707,65 +738,14 @@ def _find_instructions_fast(query: str):
 # ---------------------------------------------------------------------------
 
 
-def _llm_result_payload(
-    conn, result: SearchResult, intrinsic_map: dict[str, object], instruction_map: dict[str, object]
-) -> dict:
-    if result.kind == "intrinsic":
-        item = intrinsic_map.get(result.key)
-        if item is None:
-            item = load_intrinsic_from_db(conn, result.key)
-            if item is not None:
-                intrinsic_map[result.key] = item
-        if item is not None:
-            lat, cpi = intrinsic_perf_summary_runtime(conn, item, instruction_map)
-            payload: dict = {
-                "query": item.name,
-                "intrinsic": item.name,
-                "signature": item.signature,
-                "url": getattr(item, "url", "") or "",
-                "instructions": item.instructions,
-                "instruction_refs": item.instruction_refs,
-                "summary": item.description,
-                "isa": item.isa,
-                "lat": lat,
-                "cpi": cpi,
-                "timing": _intrinsic_timing(conn, item, cache=instruction_map),
-            }
-            operation = _intrinsic_operation_text(item)
-            if operation:
-                payload["operation"] = operation
-            return payload
-    item = instruction_map.get(result.key)
-    if item is None:
-        item = load_instruction_from_db(conn, result.key)
-        if item is not None:
-            instruction_map[result.key] = item
-    if item is not None:
-        lat, cpi = variant_perf_summary(item.arch_details, perf.record_iclass(item))
-        return {
-            "query": item.key,
-            "intrinsic": item.linked_intrinsics,
-            "summary": item.summary,
-            "isa": item.isa,
-            "lat": lat,
-            "cpi": cpi,
-            "source_kinds": _payload_source_kinds(item.arch_details),
-            "timing": _llm_timing(
-                item.arch_details, perf.record_iclass(item), item.operand_details
-            ),
-        }
-    return {
-        "query": result.title,
-        "intrinsic": [],
-        "summary": result.subtitle,
-        "isa": [],
-        "lat": "-",
-        "cpi": "-",
-    }
+def _llm_payload(conn, record, cache: dict[str, object]) -> dict:
+    if isinstance(record, IntrinsicRecord):
+        return _llm_intrinsic_payload(conn, record, cache)
+    return _llm_instruction_payload(record)
 
 
-def _llm_intrinsic_payload(conn, intrinsic) -> dict:
-    instruction_map: dict[str, object] = {}
+def _llm_intrinsic_payload(conn, intrinsic, cache: dict[str, object] | None = None) -> dict:
+    instruction_map = {} if cache is None else cache
     lat, cpi = intrinsic_perf_summary_runtime(conn, intrinsic, instruction_map)
     timing = _intrinsic_timing(conn, intrinsic, cache=instruction_map)
     payload: dict = {
@@ -780,6 +760,7 @@ def _llm_intrinsic_payload(conn, intrinsic) -> dict:
         "cpi": cpi,
         "summary": intrinsic.description,
         "timing": timing,
+        "source_kinds": sorted({entry["source_kind"] for entry in timing.values()}),
     }
     operation = _intrinsic_operation_text(intrinsic)
     if operation:
@@ -930,7 +911,15 @@ def _print_search_results_runtime(
     relevance order. Returns the number of rows actually printed — callers
     use 0 to fall through to the no-match branch instead of printing an
     empty table. *state* hides rows the sm filter excludes."""
-    results, intrinsic_map, instruction_map = _search_runtime(conn, query, limit=limit)
+    results, intrinsic_map, instruction_map = _search_runtime(
+        conn,
+        query,
+        limit=limit,
+        keep=lambda record: (
+            isa_visible(record.isa, show_fp16=SHOW_FP16_ISAS)
+            and (state is None or state.matches(record))
+        ),
+    )
     prepared_rows = []
     for result in results:
         arch = "-"
@@ -940,20 +929,12 @@ def _print_search_results_runtime(
         if result.kind == "instruction":
             item = instruction_map.get(result.key)
             if item is not None:
-                if not isa_visible(item.isa, show_fp16=SHOW_FP16_ISAS):
-                    continue
-                if state is not None and not state.matches(item):
-                    continue
                 arch = display_architecture(item.architecture)
                 isa = display_isa(item.isa)
                 lat, cpi = variant_perf_summary(item.arch_details, perf.record_iclass(item))
         elif result.kind == "intrinsic":
             item = intrinsic_map.get(result.key)
             if item is not None:
-                if not isa_visible(item.isa, show_fp16=SHOW_FP16_ISAS):
-                    continue
-                if state is not None and not state.matches(item):
-                    continue
                 arch = display_architecture(item.architecture)
                 isa = display_isa(item.isa)
                 lat, cpi = intrinsic_perf_summary_runtime(conn, item, instruction_map)
@@ -1010,8 +991,9 @@ def _smart_lookup(
     records whose sm floor fails the chosen level. Nothing found opens
     the TUI on a TTY (never under ``--json``) or exits 2 non-interactively.
     """
+    query = _clean_query(query)
     ensure_runtime()
-    from simdref.filters import FilterState, sm_number
+    from simdref.filters import sm_number
 
     if sm:
         try:
@@ -1445,6 +1427,7 @@ def man(
     Pipes through ``man`` when available; otherwise prints the roff
     source so it can be piped manually. No pre-generated pages needed.
     """
+    name = _clean_query(name)
     ensure_runtime()
     with open_db(SQLITE_PATH) as conn:
         page = _render_manpage(conn, name)
@@ -1547,59 +1530,6 @@ LLM_EXIT_AMBIGUOUS = 3
 LLM_EXIT_INTERNAL = 10
 
 
-def _resolve_preset_filters(preset: str | None) -> tuple[list[str] | None, list[str] | None]:
-    """Translate a preset name into (isa_families, categories) overrides.
-
-    Presets supply ISA-family + sub-ISA facets; we map them to the coarse
-    ISA-family list the llm filter uses. Categories are not implied by a
-    preset (they come from --filter / --category).
-    """
-    if not preset:
-        return None, None
-    from simdref.filters import ARCH_PRESETS
-
-    spec = ARCH_PRESETS.get(preset)
-    if spec is None:
-        return None, None
-    return sorted(spec.families), None
-
-
-def _llm_filter_records(
-    records: list[dict],
-    isa: list[str] | None,
-    category: list[str] | None,
-    source_kind: str | None = None,
-) -> list[dict]:
-    """Filter llm payload dicts by ISA family, category, and source-kind."""
-    from simdref.display import isa_family as _isa_family
-
-    source_kind = (source_kind or "").strip().lower()
-    if source_kind in ("", "any"):
-        source_kind = ""
-    if not isa and not category and not source_kind:
-        return records
-    isa_set = {f.strip() for f in (isa or []) if f and f.strip()}
-    cat_set = {c.strip() for c in (category or []) if c and c.strip()}
-    kept: list[dict] = []
-    for rec in records:
-        if isa_set:
-            rec_isa = rec.get("isa") or []
-            if isinstance(rec_isa, str):
-                rec_isa = [rec_isa]
-            families = {_isa_family(v) for v in rec_isa}
-            if not families & isa_set:
-                continue
-        if cat_set:
-            rec_cat = rec.get("category", "")
-            if rec_cat not in cat_set:
-                continue
-        if source_kind:
-            if not _record_has_source_kind(rec, source_kind):
-                continue
-        kept.append(rec)
-    return kept
-
-
 def _record_has_source_kind(rec: dict, wanted: str) -> bool:
     """Check whether an llm payload dict carries at least one entry with *wanted* provenance.
 
@@ -1609,7 +1539,7 @@ def _record_has_source_kind(rec: dict, wanted: str) -> bool:
     from simdref.perf_sources.merge import donor_source_kinds
 
     slim = rec.get("source_kinds")
-    if isinstance(slim, list) and any(k == wanted for k in slim):
+    if isinstance(slim, list) and (wanted in slim or "mixed" in slim):
         return True
     arch_details = rec.get("arch_details") or {}
     if isinstance(arch_details, dict):
@@ -1740,7 +1670,7 @@ def _llm_schema_payload() -> dict:
                                 "architecture": {"type": "string"},
                                 "xed": {"type": "string"},
                                 "resolution": {"type": "string"},
-                                "match_count": {"type": "integer"},
+                                "match_count": {"type": ["integer", "string"]},
                             },
                         },
                     },
@@ -1801,7 +1731,7 @@ def _llm_schema_payload() -> dict:
                                 "uops": {"type": "string"},
                                 "source_kind": {
                                     "type": "string",
-                                    "enum": ["measured", "modeled"],
+                                    "enum": ["measured", "modeled", "mixed"],
                                 },
                             },
                         },
@@ -1809,7 +1739,7 @@ def _llm_schema_payload() -> dict:
                     "source_kinds": {
                         "type": "array",
                         "description": "Distinct provenance kinds present in this record.",
-                        "items": {"type": "string", "enum": ["measured", "modeled"]},
+                        "items": {"type": "string", "enum": ["measured", "modeled", "mixed"]},
                     },
                     "summary": {"type": "string"},
                     "url": {
@@ -1890,9 +1820,8 @@ def _build_llm_payload(
     conn,
     query_str: str,
     limit: int,
-    isa: list[str] | None,
-    category: list[str] | None,
-    source_kind: str | None,
+    state: FilterState = FilterState(),
+    source_kind: str = "",
     arch: str | None = None,
 ) -> dict:
     """Build the llm payload for *query_str* against an open DB connection.
@@ -1900,17 +1829,25 @@ def _build_llm_payload(
     Kept free of I/O and exit logic so that ``simdref llm batch`` can call it
     in a loop without re-opening the catalog per query.
     """
+    query_str = _clean_query(query_str)
     meta = _llm_catalog_meta(conn)
     if arch:
         meta["arch"] = arch
+    cache: dict[str, object] = {}
 
-    def finish(records: list[dict]) -> list[dict]:
-        records = _llm_filter_records(records, isa, category, source_kind=source_kind)
-        return _pin_arch(records, arch) if arch else records
+    def finish(records: list) -> list[dict]:
+        payloads = [
+            _llm_payload(conn, record, cache) for record in records if state.matches(record)
+        ]
+        if arch:
+            payloads = _pin_arch(payloads, arch)
+        if source_kind:
+            payloads = [p for p in payloads if _record_has_source_kind(p, source_kind)]
+        return payloads
 
     intrinsic = load_intrinsic_from_db(conn, query_str)
     if intrinsic is not None:
-        kept = finish([_llm_intrinsic_payload(conn, intrinsic)])
+        kept = finish([intrinsic])
         return {
             "query": query_str,
             "mode": "exact",
@@ -1918,50 +1855,47 @@ def _build_llm_payload(
             **({"result": kept[0]} if kept else {"results": []}),
             **meta,
         }
-    # Byte identity wins over the name lookups below: a full assembly line
-    # resolves to the one row its bytes name.
-    from simdref.lsp import NO_CATALOG_ROW, identity_keys
+    item = load_instruction_from_db(conn, query_str)
+    if item is None or item.mnemonic.casefold() == query_str.casefold():
+        # Not the key of one form. Byte identity wins over the name lookups
+        # below: a full assembly line resolves to the one row its bytes name.
+        from simdref.lsp import NO_CATALOG_ROW, identity_keys
 
-    keys = identity_keys([query_str], None, conn)
-    if keys[0] == NO_CATALOG_ROW:
-        # Identified form the catalog lacks (issue #49): report the miss by
-        # name, never join the line to a neighbour form's row.
-        mnemonic = query_str.split(None, 1)[0]
-        return {
-            "query": query_str,
-            "mode": "exact",
-            "match_kind": "instruction",
-            "detail": f"{mnemonic}: no measured row",
-            "results": [],
-            **meta,
-        }
-    if keys[0]:
-        item = load_instruction_from_db(conn, keys[0])
-        if item is not None:
+        key = identity_keys([query_str], None, conn)[0]
+        if key == NO_CATALOG_ROW:
+            # Identified form the catalog lacks (issue #49): report the miss by
+            # name, never join the line to a neighbour form's row.
+            mnemonic = query_str.split(None, 1)[0]
             return {
                 "query": query_str,
                 "mode": "exact",
                 "match_kind": "instruction",
-                "results": finish([_llm_instruction_payload(item)]),
+                "detail": f"{mnemonic}: no measured row",
+                "results": [],
                 **meta,
             }
-    instructions = _find_instructions_fast(query_str)
+        item = load_instruction_from_db(conn, key) if key else None
+    instructions = [item] if item is not None else _find_instructions_fast(query_str)
     if instructions:
         return {
             "query": query_str,
             "mode": "exact",
             "match_kind": "instruction",
-            "results": finish([_llm_instruction_payload(item) for item in instructions]),
+            "results": finish(instructions),
             **meta,
         }
-    results, intrinsic_map, instruction_map = _search_runtime(conn, query_str, limit=limit)
+    results, intrinsic_map, instruction_map = _search_runtime(
+        conn,
+        query_str,
+        limit=limit,
+        families=state.enabled_families,
+        keep=(lambda record: bool(finish([record]))) if arch or source_kind else state.matches,
+    )
     return {
         "query": query_str,
         "mode": "search",
         "match_kind": None,
-        "results": finish(
-            [_llm_result_payload(conn, r, intrinsic_map, instruction_map) for r in results]
-        ),
+        "results": finish([(intrinsic_map | instruction_map)[r.key] for r in results]),
         **meta,
     }
 
@@ -1977,19 +1911,30 @@ def _normalize_fmt(fmt: str, allowed: set[str]) -> str:
     return fmt_lower
 
 
-def _resolve_preset_or_exit(preset: str | None, isa: list[str] | None) -> list[str] | None:
-    if not preset:
-        return isa
-    from simdref.filters import ARCH_PRESETS
+def _filters_or_exit(
+    preset: str | None, isa: list[str] | None, source_kind: str | None = None
+) -> tuple[FilterState, str]:
+    """The filter state and the source kind of the llm options, or a usage error.
 
-    if preset not in ARCH_PRESETS:
-        known = ", ".join(sorted(ARCH_PRESETS))
-        typer.echo(f"error: unknown --preset '{preset}' (known: {known})", err=True)
-        raise typer.Exit(code=LLM_EXIT_USAGE)
-    preset_isa, _ = _resolve_preset_filters(preset)
-    if preset_isa and not isa:
-        return preset_isa
-    return isa
+    A preset gives the ISA families (``--isa`` replaces them) and the Arm
+    instruction set, not its sub-ISAs. The source kind "any" becomes "".
+    """
+    isa = [value.strip() for value in isa or [] if value.strip()]
+    source_kind = (source_kind or "any").strip().lower()
+    for option, values, known in (
+        ("--preset", [preset] if preset else [], ARCH_PRESETS),
+        ("--isa", isa, ISA_FAMILY_ORDER),
+        ("--source-kind", [source_kind], ("any", "measured", "modeled")),
+    ):
+        for value in values:
+            if value not in known:
+                typer.echo(
+                    f"error: unknown {option} '{value}' (known: {', '.join(known)})", err=True
+                )
+                raise typer.Exit(code=LLM_EXIT_USAGE)
+    spec = ARCH_PRESETS[preset or "none"]
+    state = FilterState(frozenset(isa) or spec.families, arm_arch=spec.arm_arch)
+    return state, source_kind if source_kind != "any" else ""
 
 
 def _llm_query_impl(
@@ -1997,25 +1942,24 @@ def _llm_query_impl(
     limit: int,
     fmt: str,
     isa: list[str] | None,
-    category: list[str] | None,
     preset: str | None = None,
     source_kind: str | None = None,
     arch: str | None = None,
 ) -> None:
     fmt_lower = _normalize_fmt(fmt, {"json", "ndjson", "markdown"})
-    isa = _resolve_preset_or_exit(preset, isa)
+    state, source_kind = _filters_or_exit(preset, isa, source_kind)
     canonical_arch = _resolve_llm_arch_or_exit(arch)
-    if not query_tokens:
+    query_str = " ".join(query_tokens)
+    if not query_str.strip():
         typer.echo(
             "error: query required (or use `simdref llm list` / `simdref llm schema`)", err=True
         )
         raise typer.Exit(code=LLM_EXIT_USAGE)
-    query_str = " ".join(query_tokens)
     ensure_runtime()
     try:
         with open_db() as conn:
             payload = _build_llm_payload(
-                conn, query_str, limit, isa, category, source_kind, arch=canonical_arch
+                conn, query_str, limit, state, source_kind, arch=canonical_arch
             )
     except typer.Exit:
         raise
@@ -2056,7 +2000,7 @@ def llm_query(
     Exit codes: 0 match, 2 no-match (parser errors, e.g. a bad flag, also
     exit 2), 3 ambiguous, 1 usage error, 10 internal.
     """
-    _llm_query_impl(query, limit, fmt, isa, None, preset=preset, source_kind=source_kind, arch=arch)
+    _llm_query_impl(query, limit, fmt, isa, preset=preset, source_kind=source_kind, arch=arch)
 
 
 def _emit_filtered_names(
@@ -2070,11 +2014,8 @@ def _emit_filtered_names(
     full msgpack payload for every candidate. Returns number of records
     emitted (caller uses this to decide the exit code).
     """
-    from simdref.display import isa_family as _isa_family
-
     glob_pat = pattern
     glob_fold = pattern.casefold()
-    isa_set = {f.strip() for f in (isa or []) if f and f.strip()}
     rows = [
         ("intrinsic", row["name"], None, row["isa"], row["category"])
         for row in conn.execute(
@@ -2094,8 +2035,8 @@ def _emit_filtered_names(
             hit = fnmatch.fnmatchcase(alt, glob_pat)
         if not hit:
             continue
-        isas = [s.strip() for s in (isa_str or "").split(",") if s.strip()]
-        if isa_set and not {_isa_family(s) for s in isas} & isa_set:
+        isas = (isa_str or "").split()
+        if not isa_chosen(isas, isa):
             continue
         typer.echo(
             json.dumps(
@@ -2132,6 +2073,7 @@ def llm_list(
     Claude skill that wants "all AVX-512 *gather* intrinsics" without
     calling ``query`` per name.
     """
+    _filters_or_exit(None, isa)
     ensure_runtime()
     if pattern:
         with open_db() as conn:
@@ -2185,9 +2127,10 @@ def llm_batch(
     "payload": {...}}``. Amortizes catalog load across hundreds of lookups — useful
     when a Claude skill resolves every mnemonic in a disassembly.
     """
-    isa = _resolve_preset_or_exit(preset, isa)
+    state, source_kind = _filters_or_exit(preset, isa, source_kind)
     canonical_arch = _resolve_llm_arch_or_exit(arch)
     ensure_runtime()
+    sys.stdin.reconfigure(errors="replace")
     with open_db() as conn:
         for raw_line in sys.stdin:
             query = raw_line.strip()
@@ -2195,13 +2138,7 @@ def llm_batch(
                 continue
             try:
                 payload = _build_llm_payload(
-                    conn,
-                    query,
-                    limit,
-                    isa,
-                    None,
-                    source_kind,
-                    arch=canonical_arch,
+                    conn, query, limit, state, source_kind, arch=canonical_arch
                 )
                 exit_code = _llm_exit_code(payload)
                 if exit_code == LLM_EXIT_MATCH:

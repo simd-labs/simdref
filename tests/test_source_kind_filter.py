@@ -43,42 +43,5 @@ class SourceKindFilterTests(unittest.TestCase):
         )
 
 
-class LlmFilterRecordsSourceKindTests(unittest.TestCase):
-    def test_filters_by_measured(self):
-        from simdref.cli import _llm_filter_records
-
-        rec_measured = {
-            "name": "a",
-            "arch_details": {"skl": {"source_kind": "measured"}},
-        }
-        rec_modeled = {
-            "name": "b",
-            "arch_details": {"n1": {"source_kind": "modeled"}},
-        }
-        kept = _llm_filter_records([rec_measured, rec_modeled], None, None, source_kind="measured")
-        self.assertEqual([r["name"] for r in kept], ["a"])
-
-        kept_any = _llm_filter_records([rec_measured, rec_modeled], None, None, source_kind="any")
-        self.assertEqual(len(kept_any), 2)
-
-    def test_recurses_into_nested_results(self):
-        from simdref.cli import _llm_filter_records
-
-        rec = {
-            "name": "outer",
-            "instructions": [
-                {"arch_details": {"n1": {"source_kind": "modeled"}}},
-            ],
-        }
-        self.assertEqual(
-            len(_llm_filter_records([rec], None, None, source_kind="modeled")),
-            1,
-        )
-        self.assertEqual(
-            len(_llm_filter_records([rec], None, None, source_kind="measured")),
-            0,
-        )
-
-
 if __name__ == "__main__":
     unittest.main()
