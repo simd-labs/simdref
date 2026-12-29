@@ -290,12 +290,10 @@ def _cpi_values(details: dict[str, Any], iclass: str | None = None) -> list[str]
     if _measurement_is_harness_contaminated(iclass):
         return []
     measurement = details.get("measurement") or {}
-    out: list[str] = []
-    for key in ("TP_unrolled", "TP_loop", "TP_ports", "TP"):
-        value = measurement.get(key)
-        if value and value not in out:
-            out.append(value)
-    return out
+    for key in ("TP_loop", "TP", "TP_unrolled", "TP_ports"):  # as perf_row_values
+        if value := measurement.get(key):
+            return [value]
+    return []
 
 
 def _best_labeled(

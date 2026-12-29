@@ -66,7 +66,7 @@ def test_zen4_microcoded_form_keeps_cpi_when_tp_figures_differ(monkeypatch):
     # TP_loop differ by measurement noise (167.50 vs 168.47).
     rec = _records()["VPCOMPRESSB (M512, K, ZMM)"]
     row = _annotate(monkeypatch, rec, "vpcompressb ZMMWORD PTR [rsi+rcx*4]{k1},zmm0", "ZEN4")
-    assert row["cpi"] == 167.5
+    assert row["cpi"] == 168.47
 
 
 def test_zen4_vpcompressd_reports_uops_and_microcoded(monkeypatch):
@@ -136,11 +136,11 @@ def test_ret_snb_harness_row_drops_cpi_uops_and_microcoded(monkeypatch):
 
 
 def test_cpuid_zen4_keeps_measured_cpi_and_uops(monkeypatch):
-    # Review finding 4 repro: CPUID measures TP 145.58 with 88 uops on ZEN4.
+    # Review finding 4 repro: CPUID measures TP_loop 146.72 with 88 uops on ZEN4.
     # The figure is real, so the row keeps it.
     rec = _records()["CPUID"]
     row = _annotate(monkeypatch, rec, "cpuid", "ZEN4")
-    assert row["cpi"] == 145.58
+    assert row["cpi"] == 146.72
     assert row["uops"] == 88
 
 

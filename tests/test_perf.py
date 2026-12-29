@@ -119,7 +119,8 @@ class PerfTests(unittest.TestCase):
         arch_details = {
             "SKL": {"measurement": {"TP_loop": "1.0", "TP_unrolled": "0.5"}},
         }
-        self.assertEqual(best_cpi(arch_details), "0.5")
+        # The best value over the cores is one that the core table shows.
+        self.assertEqual(best_cpi(arch_details), "1.0")
 
     def test_best_cpi_drops_harness_contaminated_measurement(self):
         # uops.info measures RET inside a call/ret loop harness (iclass
@@ -135,7 +136,7 @@ class PerfTests(unittest.TestCase):
             self.assertEqual(variant_perf_summary(arch_details, "RET_NEAR"), ("-", "-"))
 
     def test_best_cpi_keeps_big_uops_non_harness_measurement(self):
-        # CPUID on ZEN4 measures TP_unrolled 145.58 with 88 uops and no
+        # CPUID on ZEN4 measures TP_loop 146.72 with 88 uops and no
         # latency children. The figure is real: only the iclass rule drops
         # data, so a big uops count keeps its CPI on the dict path.
         arch_details = {
@@ -147,9 +148,9 @@ class PerfTests(unittest.TestCase):
                 },
             },
         }
-        self.assertEqual(best_cpi(arch_details), "145.58")
-        self.assertEqual(best_cpi(arch_details, iclass="CPUID"), "145.58")
-        self.assertEqual(variant_perf_summary(arch_details, "CPUID"), ("-", "145.58"))
+        self.assertEqual(best_cpi(arch_details), "146.72")
+        self.assertEqual(best_cpi(arch_details, iclass="CPUID"), "146.72")
+        self.assertEqual(variant_perf_summary(arch_details, "CPUID"), ("-", "146.72"))
 
     def test_variant_perf_summary(self):
         arch_details = {
