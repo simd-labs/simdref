@@ -45,7 +45,7 @@ from simdref.ingest_sources import (
     now_iso,
 )
 from simdref.models import Catalog, InstructionRecord, IntrinsicRecord, SourceVersion
-from simdref.ptx import parse_ptx_instructions_payload, pick_spelling
+from simdref.ptx import parse_ptx_instructions_payload, pick_spelling, stated_floors
 from simdref.riscv import parse_riscv_instruction_payload, parse_riscv_intrinsics_payload
 from simdref.urls import canonical_url
 
@@ -1502,18 +1502,12 @@ def _floor_num(value: str) -> tuple[int, int]:
 def _fill_floors_from_rows(intrinsic: IntrinsicRecord, rows: list[InstructionRecord]) -> None:
     """min_sm and min_ptx from the linked PTX rows, when still empty.
 
-    The last tier of the floor chain. The first token of a PTX row
-    metadata floor is its floor: the vendor parse lists it first.
+    The last tier of the floor chain. A row without a sentence of its own
+    in the notes gives no floor.
     """
-    sm_values = []
-    ptx_values = []
-    for row in rows:
-        sm = (row.metadata.get("sm") or "").split(",")
-        if sm and sm[0].strip():
-            sm_values.append(sm[0].strip())
-        isa = (row.metadata.get("ptx_isa") or "").split(",")
-        if isa and isa[0].strip():
-            ptx_values.append(isa[0].strip())
+    floors = [stated_floors(row) for row in rows]
+    sm_values = [sm for sm, _ in floors if sm]
+    ptx_values = [version for _, version in floors if version]
     if sm_values and not intrinsic.metadata.get("min_sm"):
         intrinsic.metadata["min_sm"] = max(sm_values, key=_floor_num)
         intrinsic.metadata["min_sm_from"] = "ptx-row"

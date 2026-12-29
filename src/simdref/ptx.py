@@ -11,6 +11,7 @@ order, Syntax kept. The title line leads the row's summary instead.
 from __future__ import annotations
 
 import html
+import itertools
 import json
 from dataclasses import replace
 from typing import Any
@@ -622,9 +623,10 @@ def _first_sentence(text: str) -> str:
 
 
 def _ptx_versions(prose: str) -> list[str]:
-    """Version numbers stated after "PTX ISA version", in order."""
+    """Version numbers stated after "PTX ISA" or "PTX ISA version", in order."""
     versions: list[str] = []
-    marker = "PTX ISA version"
+    marker = "PTX ISA"
+    prose = prose.replace("PTX ISA version ", "PTX ISA ")
     index = 0
     while True:
         index = prose.find(marker, index)
@@ -832,6 +834,47 @@ def derive_rows(html: str) -> list[dict[str, Any]]:
             continue
 
 
+def _claim(line: str, mnemonic: str) -> int:
+    """How closely a notes line names the row: 0 other forms, 1 the whole section."""
+    if line.startswith(("Introduced ", "Requires ", "Supported ")):
+        return 1
+    subject = line
+    for verb in (" introduced ", " requires ", " require ", " supported "):
+        subject = subject.partition(verb)[0]
+    names = subject.replace(" and ", ", ").split(", ")
+    return max(1 + len(name) if f"{mnemonic}.".startswith(f"{name}.") else 0 for name in names)
+
+
+def stated_facts(mnemonic: str, description: dict[str, str], *, own: bool = False) -> list[str]:
+    """One sentence of each notes section, verbatim: the closest to the row.
+
+    The notes are free prose about many forms, so a number without its
+    sentence can be wrong for the row. With ``own``, a sentence about other
+    forms gives no fact.
+    """
+    facts: list[str] = []
+    for heading in ("PTX ISA Notes", "Target ISA Notes"):
+        lines = str(description.get(heading) or "").splitlines()
+        if not lines:
+            continue
+        claims = [_claim(line, mnemonic) for line in lines]
+        if own and not any(claims):
+            continue
+        best = claims.index(max(claims))
+        fact = _first_sentence(lines[best])
+        if fact.endswith(":"):
+            targets = itertools.takewhile(lambda line: line.startswith("sm_"), lines[best + 1 :])
+            fact = f"{fact} {', '.join(targets)}"
+        facts.append(fact.rstrip(".") + ".")
+    return facts
+
+
+def stated_floors(record: InstructionRecord) -> tuple[str, str]:
+    """(sm, PTX ISA version) that the notes state for this row, else empty."""
+    stated = " ".join(stated_facts(record.mnemonic, record.description, own=True))
+    return (_sm_floors(stated) or [""])[0], (_ptx_versions(stated) or [""])[0]
+
+
 def _generate_summary(row: dict[str, Any]) -> str:
     """The title brief's first sentence plus the version facts.
 
@@ -840,14 +883,13 @@ def _generate_summary(row: dict[str, Any]) -> str:
     section. A row with neither keeps the generated line of its own
     facts. No doc prose otherwise.
     """
-    facts: list[str] = []
-    versions = row.get("ptx_isa") or []
-    if versions:
-        facts.append(f"Introduced in PTX ISA {versions[0]}.")
-    floors = row.get("sm") or []
-    if floors:
-        facts.append(f"Requires {floors[0]} or higher.")
     description = row.get("description") or {}
+    facts = stated_facts(str(row.get("mnemonic", "")), description)
+    stated = " ".join(facts)
+    if set(row.get("ptx_isa") or []) - set(_ptx_versions(stated)) or set(row.get("sm") or []) - set(
+        _sm_floors(stated)
+    ):
+        facts.append("Some forms differ: see the notes.")
     lead = _first_sentence(str(row.get("brief") or ""))
     if not lead:
         lead = _first_sentence(str(description.get("Description") or ""))

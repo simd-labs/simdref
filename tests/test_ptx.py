@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 from simdref.catkey import build_key
+from simdref.models import InstructionRecord
 from simdref.ptx import (
     BUNDLE_FORMAT,
     derive_rows,
@@ -15,6 +16,8 @@ from simdref.ptx import (
     parse_ptx_instructions_payload,
     pick_form,
     pick_spelling,
+    stated_facts,
+    stated_floors,
 )
 
 PTX = "https://docs.nvidia.com/cuda/parallel-thread-execution/"
@@ -90,7 +93,8 @@ def test_description_holds_each_sub_section_in_page_order(rows):
 def test_summary_is_the_title_brief_first_sentence(records):
     record = next(r for r in records if r.mnemonic == "floss.sync")
     assert record.summary == (
-        "Floss one widget against another. Introduced in PTX ISA 7.0. Requires sm_80 or higher."
+        "Floss one widget against another."
+        " floss introduced in PTX ISA version 7.0. floss requires sm_80 or higher."
     )
 
 
@@ -129,7 +133,8 @@ def test_title_brief_is_not_a_description_section():
     ]
     assert record.description["Description"] == "Greets the widget operand in full."
     assert record.summary == (
-        "Greets one widget against another. Introduced in PTX ISA 7.0. Requires sm_80 or higher."
+        "Greets one widget against another."
+        " gret introduced in PTX ISA version 7.0. gret requires sm_80 or higher."
     )
 
 
@@ -151,7 +156,97 @@ def test_summary_stays_generated_without_description():
     )
     record = records[0]
     assert list(record.description) == ["Syntax", "PTX ISA Notes"]
-    assert record.summary == ("groq instruction in Widget Instructions. Introduced in PTX ISA 8.0.")
+    assert record.summary == (
+        "groq instruction in Widget Instructions. groq introduced in PTX ISA version 8.0."
+    )
+
+
+# Lines of the real page: the shapes that a "first number" rule reads wrong.
+_ADD = {
+    "PTX ISA Notes": "Introduced in PTX ISA version 1.0.\nadd.u8x4 introduced in PTX ISA version 9.2.",
+    "Target ISA Notes": (
+        "Supported on all target architectures.\nadd.u8x4 requires sm_90 or higher."
+    ),
+}
+_NEG = {
+    "PTX ISA Notes": (
+        "Introduced in PTX ISA version 6.0.\nneg.bf16 and neg.bf16x2 introduced in PTX ISA 7.0."
+    ),
+    "Target ISA Notes": (
+        "Requires sm_53 or higher.\nneg.bf16 and neg.bf16x2 requires architecture sm_80 or higher."
+    ),
+}
+_MOV = {
+    "PTX ISA Notes": "Introduced in PTX ISA version 1.0.",
+    "Target ISA Notes": "mov.f64 requires sm_13 or higher.",
+}
+_TCGEN = {
+    "PTX ISA Notes": "Introduced in PTX ISA version 8.6",
+    "Target ISA Notes": (
+        "Supported on following architectures:\nsm_100a\nsm_103a\nQualifier .x needs sm_107a."
+    ),
+}
+
+
+@pytest.mark.parametrize(
+    ("mnemonic", "description", "facts", "floors"),
+    [
+        (
+            "add",
+            _ADD,
+            ["Introduced in PTX ISA version 1.0.", "Supported on all target architectures."],
+            ("", "1.0"),
+        ),
+        (
+            "add.u8x4",
+            _ADD,
+            ["add.u8x4 introduced in PTX ISA version 9.2.", "add.u8x4 requires sm_90 or higher."],
+            ("sm_90", "9.2"),
+        ),
+        (
+            "neg.bf16x2",
+            _NEG,
+            [
+                "neg.bf16 and neg.bf16x2 introduced in PTX ISA 7.0.",
+                "neg.bf16 and neg.bf16x2 requires architecture sm_80 or higher.",
+            ],
+            ("sm_80", "7.0"),
+        ),
+        (
+            "neg.f16",
+            _NEG,
+            ["Introduced in PTX ISA version 6.0.", "Requires sm_53 or higher."],
+            ("sm_53", "6.0"),
+        ),
+        (
+            "mov.u32",
+            _MOV,
+            ["Introduced in PTX ISA version 1.0.", "mov.f64 requires sm_13 or higher."],
+            ("", "1.0"),
+        ),
+        (
+            "tcgen05.wait",
+            _TCGEN,
+            [
+                "Introduced in PTX ISA version 8.6.",
+                "Supported on following architectures: sm_100a, sm_103a.",
+            ],
+            ("sm_100a", "8.6"),
+        ),
+        ("bare", {}, [], ("", "")),
+    ],
+)
+def test_stated_facts_quote_the_notes_line_of_the_row(mnemonic, description, facts, floors):
+    record = InstructionRecord(mnemonic=mnemonic, form="", summary="", description=description)
+    assert stated_facts(mnemonic, description) == facts
+    assert stated_floors(record) == floors
+
+
+def test_summary_points_to_the_notes_when_they_hold_more_values(records):
+    frob = next(r for r in records if r.mnemonic == "frob")
+    floss = next(r for r in records if r.mnemonic == "floss.sync")
+    assert frob.summary.endswith(" Some forms differ: see the notes.")
+    assert "see the notes" not in floss.summary
 
 
 def test_nested_sections_stay_out_of_the_parent_description():
@@ -313,8 +408,9 @@ def test_bundle_round_trip(rows, records):
     summary = record.summary
     assert summary == (
         "Copy a widget from one register file to another."
-        " Introduced in PTX ISA 2.0."
-        " Requires sm_75 or higher."
+        " frob introduced in PTX ISA version 2.0."
+        " frob requires sm_75 or higher."
+        " Some forms differ: see the notes."
     )
 
 

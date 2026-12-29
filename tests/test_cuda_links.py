@@ -22,7 +22,11 @@ def _ptx_row() -> InstructionRecord:
             "sm": "sm_70",
             "ptx_isa": "6.0, 7.0",
         },
-        description={"Syntax": "zyx.sync.mode.type d, p, a, b, membermask;"},
+        description={
+            "Syntax": "zyx.sync.mode.type d, p, a, b, membermask;",
+            "PTX ISA Notes": "zyx.sync introduced in PTX ISA version 6.0.",
+            "Target ISA Notes": "zyx.sync requires sm_70 or higher.",
+        },
         source="ptx-isa",
     )
 
