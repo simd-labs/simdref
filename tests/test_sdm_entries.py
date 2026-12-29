@@ -49,6 +49,32 @@ _MOV = [
     [(46, 9, "#UD"), (138, 9, "If the LOCK prefix is used.")],
 ]
 
+_PROSE = [
+    (46, 12, "RET\u2014Return From Procedure"),
+    (46, 10, "Description"),
+    (46, 9, "VMX INSTRUCTION REFERENCE"),
+    (46, 9, "The floating-point registers indi-"),
+    (46, 9, "cate a floating-"),
+    (46, 9, "point value in"),
+    (46, 9, "64-bit mode and for each"),
+    (46, 9, "opcode of the table"),
+    [(46, 9, "1"), (150, 9, "2"), (250, 9, "3")],
+    [(46, 9, "that has the sign "), (115, 11, "\u00b1")],
+    (46, 10, "Return to outer level"),
+    (46, 9, "The  text  has  wide  spaces"),
+    (82, 9, "cell"),
+    (82, 10, "a = b"),
+    (46, 9, "where b is a number."),
+    (46, 10, "Intrinsic Equivalent"),
+    (46, 9, "first"),
+    (46, 10, "Intel C/C++ Compiler Intrinsic Equivalent for Returning Mask"),
+    (46, 9, "second"),
+    (46, 10, "Intel C/C++ Compiler Intrinsic Equivalent for Returning Index"),
+    (46, 9, "third"),
+    (46, 10, "Intel C/C++ Compiler Intrinsics for Reading EFlag Results"),
+    (46, 9, "fourth"),
+]
+
 _PAGES = [
     _MOV,
     _entry("MOV\u2014Move to/from Control Registers", "MOV r64, CR0\u2013CR7", "Control."),
@@ -59,6 +85,10 @@ _PAGES = [
     _entry("VADDPS\u2014Add", "VADDPS xmm1, xmm2, xmm3", "Add."),
     _entry("VFMADD132PS\u2014Fused", "VFMADD132PS xmm1, xmm2, xmm3", "Fused PS."),
     _entry("VF[,N]MADD[132,213,231]PH\u2014Fused", "VFNMADD132PHxmm1{k1}{z}, xmm2", "Fused PH."),
+    _PROSE,
+    _entry("AND\u2014Logical AND", "AND r64, r/m64", "And."),
+    _entry("VEXTRACTF128/VEXTRACTF32x4\u2014Extract", "VEXTRACTF64x2 xmm1, ymm2", "Extract."),
+    _entry("VPAND\u2014Logical AND", "AND AVX512F", "Vector and."),
     _entry("VPSHLD\u2014Concatenate and Shift", "VPSHLDW xmm1, xmm2", "Concatenate."),
     [(46, 9, "Introduction of the next chapter.")],
 ]
@@ -100,9 +130,11 @@ def _description(manual, mnemonic: str, form: str = "", isa: str = "") -> str:
         ("PUSHFW", "PUSHFW", "Push."),
         ("VFMADD132PS", "VFMADD132PS (XMM, XMM, XMM)", "Fused PS."),
         ("VFNMADD132PH", "VFNMADD132PH (XMM, XMM, XMM)", "Fused PH."),
-        ("{evex} VADDPS", "{evex} VADDPS (XMM, XMM, XMM)", "Add."),
         ("LOCK CMP", "LOCK CMP (M64, R64)", "Compare."),
         ("REX64 REPE PUSHF", "REX64 REPE PUSHF", "Push."),
+        ("REPNE PUSHF", "REPNE PUSHF", "Push."),
+        ("AND", "AND (R64, R64)", "And."),
+        ("VEXTRACTF64X2", "VEXTRACTF64X2 (XMM, YMM, I8)", "Extract."),
         ("CMP FAR", "CMP FAR (M64)", "Compare."),
         # A similar name is not the same instruction.
         ("VADDBF16", "VADDBF16 (XMM, XMM, XMM)", ""),
@@ -131,6 +163,42 @@ def test_sections_keep_the_text_and_drop_the_tables(manual):
         "If the selector is NULL.",
         "#UD If the LOCK prefix is used.",
     ]
+
+
+def test_prose_keeps_each_line_and_each_paragraph(manual):
+    sections = manual.descriptions["RET"].sections
+    assert sections["Description"].splitlines() == [
+        "The floating-point registers indicate a floating-point value in 64-bit mode"
+        " and for each opcode of the table that has the sign \u00b1",
+        "Return to outer level",
+        "The text has wide spaces",
+        "a = b",
+        "where b is a number.",
+    ]
+    assert sections["Intrinsic Equivalents"].split() == ["first", "second", "third", "fourth"]
+    assert _description(manual, "RETFQ", "RET_FAR_Q").startswith("The floating-point")
+
+
+@pytest.mark.parametrize(
+    ("spans", "text"),
+    [
+        (
+            ["less than 2", "^\u2212", "^11", " + 2", "^\u221214", "."],
+            "less than 2^\u221211 + 2^\u221214.",
+        ),
+        (["treats 2", "^M ", "as"], "treats 2^M as"),
+        (["<=2", "^p-M-1"], "<=2^(p-M-1)"),
+        (["/ 2", "^(D \u2212 N)", ")"], "/ 2^(D \u2212 N))"),
+        # Footnote numbers and marks.
+        (["AVX10.2", "^1"], "AVX10.21"),
+        (["SRC2", "^1", "[63:0]"], "SRC21[63:0]"),
+        (["r/m8", "^1", ", imm8"], "r/m81, imm8"),
+        (["the Intel", "^\u00ae", " 64"], "the Intel\u00ae 64"),
+    ],
+)
+def test_exponent_is_marked(spans, text):
+    raised = [{"text": span.removeprefix("^"), "flags": int(span[0] == "^")} for span in spans]
+    assert "".join(span["text"] for span in intel._mark_exponents(raised)) == text
 
 
 def test_last_entry_ends_with_its_chapter(manual):

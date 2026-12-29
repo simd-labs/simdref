@@ -13,6 +13,8 @@ from __future__ import annotations
 import logging
 import os
 import sys
+from collections import Counter
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
@@ -47,9 +49,6 @@ INTEL_SDM_SIGNATURE_PATHS = (
     Path(__file__).resolve().parent / "base.py",
 )
 
-# Title pattern: mnemonic (with optional / or , separators) before em-dash.
-# Lowercase is allowed only at the end of the mnemonic (CMOVcc, PREFETCHh).
-
 # Words that indicate a chapter/section heading, not an instruction.
 _SKIP_WORDS = frozenset({"CHAPTER", "CONTENTS", "APPENDIX", "VOLUME", "INSTRUCTION SET REFERENCE"})
 
@@ -59,8 +58,9 @@ _HEADING_MIN_SIZE = 9.8
 _BODY_MAX_SIZE = 9.5
 _BODY_MIN_SIZE = 8.0  # Filter superscripts (®, footnote markers)
 # Points from the margin to text, lists, nested lists and exception reasons.
-# Table cells start at other positions.
+# Most table cells start at other positions.
 _PROSE_INDENTS = frozenset({0, 1, 2, 14, 17, 18, 34, 35, 51, 92, 93})
+_FORMULA_INDENT = 36  # Table cells start here too, but formulas are larger.
 
 # Canonical section names and aliases.
 KNOWN_SECTIONS: set[str] = {
@@ -517,7 +517,7 @@ def _joined_rows(lines: list[LineTuple]) -> list[LineTuple]:
     for group in groups:
         group.sort(key=lambda line: line[2])
         top, size, x0, _text = group[0]
-        out.append((top, size, x0, "  ".join(line[3] for line in group)))
+        out.append((top, size, x0, "  ".join(" ".join(line[3].split()) for line in group)))
     return out
 
 
@@ -707,6 +707,31 @@ def _build_line_text(spans: list[tuple[float, str]]) -> str:
     return "".join(parts).strip()
 
 
+def _mark_exponents(spans: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Write a raised text after a lone 2 as "2^63" or "2^(p-M)". Other raised
+    texts are footnote numbers and marks, which stay as they are."""
+    out: list[dict[str, Any]] = []
+    base = exponent = ""
+    for span in spans:
+        text = span.get("text", "")
+        raised = span.get("flags", 0) & 1 and text.strip()
+        if raised and not exponent:
+            line = "".join(done["text"] for done in out).rstrip()
+            if line.endswith("2") and not (line[-2:-1].isalnum() or line[-2:-1] == "."):
+                base = out[-1]["text"].rstrip()
+                exponent = " "
+        if not (raised and exponent):
+            exponent = ""
+            out.append(span)
+            continue
+        exponent += text
+        power = exponent.strip()
+        if power[0] != "(" and any(c in "+-\u2212 " for c in power[1:]):
+            power = f"({power})"
+        out[-1] = {**out[-1], "text": f"{base}^{power}" + " " * exponent.endswith(" ")}
+    return out
+
+
 def _line_is_tabular_noise(text: str) -> bool:
     stripped = text.strip()
     if not stripped:
@@ -714,6 +739,9 @@ def _line_is_tabular_noise(text: str) -> bool:
     # A kept section heading (for example 64-Bit Mode Exceptions) shares a
     # prefix with the opcode-table column headers. Keep the heading.
     if stripped.lower() in _NOISE_EXEMPT_HEADINGS:
+        return False
+    # A wrapped prose line. The table heads have capitals.
+    if stripped.startswith(("64-bit mode", "opcode")):
         return False
     return _has_tabular_head(stripped, _TABULAR_LINE_HEADS) or _is_tabular_caption(stripped)
 
@@ -753,7 +781,7 @@ def _prepare_page_from_pymupdf_dict(text_dict: dict[str, Any]) -> _PreparedPage:
             sizes: list[float] = []
             tops: list[float] = []
             left_edges: list[float] = []
-            for span in line.get("spans", []):
+            for span in _mark_exponents(line.get("spans", [])):
                 text = span.get("text", "")
                 if not text.strip():
                     continue
@@ -768,18 +796,18 @@ def _prepare_page_from_pymupdf_dict(text_dict: dict[str, Any]) -> _PreparedPage:
             if not spans:
                 continue
 
-            spans.sort(key=lambda item: item[0])
-            text = _build_line_text(spans)
+            text = _build_line_text(sorted(spans, key=lambda item: item[0]))
             if not text:
                 continue
             top = min(tops)
-            dominant_size = max(sizes)
+            # The longest span has the size of the line. A symbol can be larger.
+            _length, dominant_size = max((len(t), size) for (_, t), size in zip(spans, sizes))
             x0 = min(left_edges)
 
             if dominant_size >= _TITLE_MIN_SIZE:
                 title_lines.append(text)
                 continue
-            if dominant_size < _BODY_MIN_SIZE:
+            if max(sizes) < _BODY_MIN_SIZE:
                 continue
             if _line_is_tabular_noise(text):
                 continue
@@ -826,16 +854,6 @@ def _is_title_head_char(char: str) -> bool:
     return char.isascii() and char.isalnum() or char in "/,_[]" or char.isspace()
 
 
-def _is_mnemonic_shape(mnemonic: str) -> bool:
-    """Reject prose: the lowercase runs of a name (CMPccXADD, PREFETCHh, VEXTRACTF32x4) are short."""
-    run = 0
-    for char in mnemonic:
-        run = run + 1 if char.islower() else 0
-        if run > 2:
-            return False
-    return True
-
-
 def parse_instruction_title(text: str) -> tuple[str, str] | None:
     """Parse an instruction title into (mnemonic, summary).
 
@@ -859,10 +877,7 @@ def parse_instruction_title(text: str) -> tuple[str, str] | None:
         return None
     # PyMuPDF splits tight letter groups into spans with artificial spaces
     # ("CMOV cc"). Mnemonics contain no spaces, so drop them.
-    mnemonic = "".join(mnemonic.split())
-    if not _is_mnemonic_shape(mnemonic):
-        return None
-    return mnemonic, summary
+    return "".join(mnemonic.split()), summary
 
 
 def _mnemonic_variants(mnemonic: str) -> list[str]:
@@ -897,6 +912,29 @@ _OPERAND_ENTRIES = {
     "VPGATHERDD/VPGATHERDQ\u2014": ("K",),
     "VPGATHERQD/VPGATHERQQ\u2014": ("K",),
 }
+
+
+def _word_parts(word: str) -> list[str]:
+    return [part.strip(".,;:()\u201c\u201d") for part in word.lower().split("-")]
+
+
+def _word_counts(lines: Iterable[str]) -> Counter[str]:
+    """Count each word part and each pair such as "floating-point"."""
+    counts: Counter[str] = Counter()
+    for line in lines:
+        for word in line.split():
+            parts = _word_parts(word)
+            counts.update(parts)
+            counts.update(f"{a}-{b}" for a, b in zip(parts, parts[1:]) if b)
+    return counts
+
+
+def _join_broken_word(left: str, right: str, counts: Counter[str]) -> str:
+    """Join "indi-" and "cate", but keep the hyphen of "floating-" and "point"."""
+    first, second = _word_parts(left.split()[-1])[-2], _word_parts(right.split()[0])[0]
+    if counts[f"{first}-{second}"] > counts[first + second]:
+        return left + right
+    return left[:-1] + right
 
 
 def _table_names(lines: list[tuple[float, float, float, str]]) -> list[str]:
@@ -1021,6 +1059,9 @@ def parse_intel_sdm(
         if interactive_progress
         else None
     )
+    word_counts = _word_counts(
+        text for page in prepared_pages.values() for *_, text in page.body_lines
+    )
     by_title: dict[str, PdfDescriptionPayload] = {}
     by_table: dict[str, PdfDescriptionPayload] = {}
     by_operand: dict[str, PdfDescriptionPayload] = {}
@@ -1035,9 +1076,11 @@ def parse_intel_sdm(
             if prepared is not None:
                 all_lines.extend(prepared.body_lines)
 
+        rows = _joined_rows(all_lines)
+        # Sub-headings and formulas: each one is a paragraph of its own.
+        large_lines = {text for _, size, _, text in rows if size >= _HEADING_MIN_SIZE}
         raw_sections = extract_sections_from_lines(
-            # Tables have a column with this name too, further to the right.
-            [row for row in _joined_rows(all_lines) if row[3] != "Description" or row[2] < 100],
+            rows,
             heading_min_size=_HEADING_MIN_SIZE,
             body_max_size=_BODY_MAX_SIZE,
             known_headings=_ALL_HEADING_NAMES,
@@ -1070,7 +1113,11 @@ def parse_intel_sdm(
                 prose_lines = [
                     text.replace("  ", " ")
                     for x0, text in filtered
-                    if round(x0 - min_x0) in _PROSE_INDENTS and text.count("  ") < 2
+                    if text.count("  ") < 2
+                    and (
+                        (indent := round(x0 - min_x0)) in _PROSE_INDENTS
+                        or (indent == _FORMULA_INDENT and text in large_lines)
+                    )
                 ]
                 # Join PDF-wrapped lines into paragraphs.  A new paragraph
                 # starts when the previous line ends with sentence-terminal
@@ -1078,7 +1125,7 @@ def parse_intel_sdm(
                 # paragraphs.
                 paragraphs: list[str] = []
                 for line in prose_lines:
-                    if not paragraphs:
+                    if not paragraphs or line in large_lines or paragraphs[-1] in large_lines:
                         paragraphs.append(line)
                     elif paragraphs[-1][-1:] in ".):;":
                         paragraphs.append(line)
@@ -1086,8 +1133,7 @@ def parse_intel_sdm(
                         # Bullet points or numbered list items.
                         paragraphs.append(line)
                     elif paragraphs[-1].endswith("-"):
-                        # De-hyphenate word breaks (e.g. "indi-\ncate").
-                        paragraphs[-1] = paragraphs[-1][:-1] + line
+                        paragraphs[-1] = _join_broken_word(paragraphs[-1], line, word_counts)
                     else:
                         paragraphs[-1] += " " + line
                 cleaned = "\n".join(paragraphs).strip()

@@ -20,7 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `__riscv_vcpop_m_b1` and 56 other unmasked RVV intrinsics link to the unmasked instruction. Before, they linked to a masked form such as `vcpop.m [masked]`.
 - `vmla_f32` and 19 other Arm intrinsics do not show pseudocode as an instruction.
 - The summaries and descriptions of RISC-V vector instructions agree with the ISA manual.
-- PTX `vadd`, `vshl`, `vadd4` and the other video instructions, and `sust`, have their own rows. Before, a search did not find them.
+- PTX `vadd`, `vshl`, `vadd4` and the other video instructions, and `sust`, have their own rows. Before, a search did not find them. `mbarrier.init` links to its own section of the manual.
 - The panel of a PTX instruction names the manual section, such as "Integer Arithmetic Instructions: add". Before, each one had the title "Introduction".
 - The formulas of the CUDA functions are readable: `erf` shows `2/√π ∫₀^(x) e^(−t²) dt`, and `__fma_rd` shows `x × y + z`. Before, they showed TeX source such as `\frac2\sqrt π` and `\times`.
 - The Intel intrinsics that take a rounding mode, an interval, a class mask or a string mode show the text of the Intel note. Before, 972 summaries ended with a mark such as `[getmant_note]`, and 196 of these intrinsics lacked a note.
@@ -60,8 +60,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The messages of the first catalog download go to stderr, not into the JSON output.
 - `install.sh` installs `isa` in addition to `simdref`.
 - An x86 row shows the text of its own entry in the Intel manual. Before, `MOV` showed the entry of the debug registers, `CMP` the entry of `CMPccXADD`, and `MOVSD (XMM, XMM)` the entry of the string move. Rows without an entry, such as `VADDBF16` and the XOP `VPSHLD`, showed the text of a similar name and show none now.
-- The Intel manual texts keep the pseudocode lines with a symbol such as `≠`, the lists, and the exception code before each reason. Before, 713 pseudocode lines were lost, and `CMPPD`, `FABS` and 17 other entries showed table cells as their description. The tables inside a description are still left out.
-- `annotate` shows the summary of 612 more x86 forms, such as `VPMADD52LUQ`. Before, a number in the summary that is not the operand width hid it.
+- The Intel manual texts keep the pseudocode lines with a symbol such as `≠`, the lists, and the exception code before each reason. Before, these pseudocode lines were lost, and `CMPPD`, `FABS` and 17 other entries showed table cells as their description. The tables inside a description are still left out.
+- The Intel manual texts show an exponent as `2^63`. Before, `FSIN` gave its operand range as `263`. A compound that the manual breaks at the end of a line keeps its hyphen, such as `double-word`.
+- The Intel manual texts keep the lines that start with `64-bit mode`, the formulas of `VGETMANTPS`, and each sub-heading in its own paragraph. The far return shows the text of `RET`.
+- `annotate` shows the summary of `VPMADD52LUQ` and other x86 forms with a number in the text. Before, a number that is not the operand width hid the summary.
 - `VLDDQU` has a summary, and the summary of `VPCMOV` does not say "Masked".
 
 ## [0.0.22], 2026-12-29

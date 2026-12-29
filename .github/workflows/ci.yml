@@ -144,6 +144,10 @@ jobs:
           print(f"modeled  arch_details rows: {modeled}")
           assert measured >= 1000, f"too few measured rows: {measured}"
           assert modeled >= 1000, f"too few modeled rows: {modeled}"
+          # The build skips the Intel manual when its parser fails.
+          manual = sum(bool(i.get("pdf_refs")) for i in instructions if i["architecture"] == "x86")
+          print(f"x86 rows with a manual entry: {manual}")
+          assert manual >= 10000, f"too few manual entries: {manual}"
           PY
 
       - name: Compute data tag

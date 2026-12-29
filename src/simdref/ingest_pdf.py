@@ -113,11 +113,11 @@ def find_pdf_source_path(source_id: str) -> Path | None:
 def _entry_names(record: InstructionRecord) -> list[str]:
     """Names of the manual entry of a record, the most specific one first."""
     name = record.mnemonic.upper()
-    while name.startswith("{"):
-        name = name.partition("}")[2].lstrip()
-    for prefix in ("REX64 ", "LOCK ", "REPE ", "REPNE ", "REP "):
+    for prefix in ("REX64 ", "LOCK ", "REPE ", "REPNE "):
         name = name.removeprefix(prefix)
     name = name.removesuffix(" FAR")
+    if name.startswith("RETF"):
+        name = "RET"  # One entry for the near and the far return.
     operands = record.form.partition("(")[2].rstrip(")").split(", ")
     names = [f"{name} {operand}" for operand in operands] + [name]
     # uops.info marks the operand size: PUSHFW, SYSRETQ.

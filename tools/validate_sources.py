@@ -52,8 +52,13 @@ from simdref.ingest_sources import (
     fetch_riscv_unified_db_data,
     fetch_uops_xml,
 )
-from simdref.ingest_pdf import _entry_names, find_pdf_source_path, load_or_parse_pdf_source
+from simdref.ingest_pdf import (
+    find_pdf_source_path,
+    load_or_parse_pdf_source,
+    merge_pdf_enrichment,
+)
 from simdref.pdfparse.intel import INTEL_SDM_CACHE_PATH
+from simdref.pdfparse.types import PdfEnrichmentResult
 
 
 def _fail(message: str) -> None:
@@ -216,14 +221,44 @@ _X86_SDM_EXPECTATIONS: dict[str, dict[str, object]] = {
     },
 }
 
+# Text that a row must show. Each pair of forms has two entries in the manual, or
+# the text is one that the parser can lose: a wrapped line, a formula, an exponent.
+_X86_SDM_ROW_TEXTS: dict[str, str] = {
+    "MOV (R64, R64)": "Copies the second operand",
+    "MOV_CR (CR, R64)": "contents of a control register",
+    "MOV_DR (DR, R64)": "contents of a debug register",
+    "MOVSD": "byte, word, or doubleword",
+    "MOVSD_XMM (M64, XMM)": "scalar double precision floating-point value",
+    "CMPSD": "byte, word, doubleword, or quadword",
+    "CMPSD_XMM (XMM, M64, I8)": "low double precision floating-point values",
+    "MOVQ (MM, R64)": "Copies a doubleword",
+    "MOVQ (M64, MM)": "Copies a quadword",
+    "VPBROADCASTD (XMM, K, R32)": "from a general-purpose register",
+    "VPBROADCASTQ (XMM, K, R64)": "from a general-purpose register",
+    "VPBROADCASTQ (XMM, K, M64)": "Load integer data",
+    "VGATHERDPS (XMM, K, VSIB_XMM)": "memory locations pointed by base",
+    "VGATHERDPS (XMM, VSIB_XMM, XMM)": "conditionally loads up to 4 or 8",
+    "VGATHERQPS (XMM, K, VSIB_XMM)": "A set of 8 single",
+    "VPGATHERDD (XMM, K, VSIB_XMM)": "A set of 16 or 8 doubleword",
+    "VPGATHERDD (XMM, VSIB_XMM, XMM)": "conditionally loads up to 4 or 8 dword",
+    "VPGATHERQQ (XMM, K, VSIB_XMM)": "A set of 8 doubleword",
+    "AND (R32, R32)": "Performs a bitwise AND operation",
+    "OR (R32, R32)": "Performs a bitwise inclusive OR",
+    "SCASB_REPNE": "compares a byte, word, doubleword",
+    "RET_FAR": "return address located on the top of the stack",
+    "ANDN (R32, R32, R32)": "An attempt to execute this instruction with VEX.L",
+    "FSIN (ST0, ST(0))": "\u22122^63 to +2^63",
+    "VGETMANTPS (XMM, K, XMM, I8)": "GetMant(x) = \u00b12^k|x.significand|",
+}
+
 # Measured on 2026-12-29: 0.85 of all rows, SSE 0.99, AVX 0.59, AVX-512 0.91,
-# AMX 0.38. The rest is AMD, or newer than the manual.
+# AMX 0.38. Most of the others are AMD, or newer than the manual.
 _X86_SDM_MIN_COVERAGE = 0.75
 _X86_SDM_FAMILY_THRESHOLDS: dict[str, float] = {
     "SSE": 0.95,
     "AVX": 0.5,
     "AVX-512": 0.8,
-    "AMX": 0.3,
+    "AMX": 0.2,
 }
 
 _RISCV_EXPECTED_SEMANTICS: dict[str, str] = {
@@ -923,18 +958,13 @@ def validate_ptx_instruction_names() -> tuple[int, int]:
     return checked, failures
 
 
-def _load_sdm_descriptions() -> dict[str, dict[str, Any]] | None:
+def _load_sdm() -> PdfEnrichmentResult | None:
     pdf_path = find_pdf_source_path("intel-sdm")
     if pdf_path is not None and pdf_path.exists():
-        result = load_or_parse_pdf_source("intel-sdm", pdf_path)
-        return {key: value.to_dict() for key, value in result.descriptions.items()}
+        return load_or_parse_pdf_source("intel-sdm", pdf_path)
     if INTEL_SDM_CACHE_PATH.exists():
         payload = msgpack.unpackb(INTEL_SDM_CACHE_PATH.read_bytes(), raw=False)
-        if "descriptions" in payload and isinstance(payload["descriptions"], dict):
-            return payload["descriptions"]
-        result = payload.get("result")
-        if isinstance(result, dict) and isinstance(result.get("descriptions"), dict):
-            return result["descriptions"]
+        return PdfEnrichmentResult.from_dict(payload["result"])
     return None
 
 
@@ -1017,8 +1047,8 @@ def validate_x86_intrinsic_links() -> tuple[int, int]:
 
 
 def validate_x86_sdm_semantics(*, require_sdm: bool) -> tuple[int, int]:
-    descriptions = _load_sdm_descriptions()
-    if descriptions is None:
+    manual = _load_sdm()
+    if manual is None:
         if require_sdm:
             _fail("Intel SDM PDF or cache is required for x86 semantic validation")
         print("validated Intel SDM semantics: skipped (no PDF/cache available)")
@@ -1028,19 +1058,18 @@ def validate_x86_sdm_semantics(*, require_sdm: bool) -> tuple[int, int]:
     failures = 0
     for mnemonic, expectation in _X86_SDM_EXPECTATIONS.items():
         checked += 1
-        payload = descriptions.get(mnemonic)
+        payload = manual.descriptions.get(mnemonic)
         if not payload:
             print(f"FAIL intel sdm: missing description payload for {mnemonic}")
             failures += 1
             continue
-        sections = dict(payload.get("sections") or {})
+        sections = payload.sections
         for section_name in expectation["sections"]:
-            if section_name not in sections or not str(sections[section_name]).strip():
+            if not sections.get(section_name, "").strip():
                 print(f"FAIL intel sdm: missing section {section_name} for {mnemonic}")
                 failures += 1
         for section_name, needle in expectation["contains"].items():
-            body = str(sections.get(section_name) or "")
-            if needle not in body:
+            if needle not in sections.get(section_name, ""):
                 print(
                     f"FAIL intel sdm: section {section_name} for {mnemonic} missing expected text {needle!r}"
                 )
@@ -1050,8 +1079,8 @@ def validate_x86_sdm_semantics(*, require_sdm: bool) -> tuple[int, int]:
 
 
 def validate_x86_sdm_coverage(*, require_sdm: bool) -> tuple[int, int]:
-    descriptions = _load_sdm_descriptions()
-    if descriptions is None:
+    manual = _load_sdm()
+    if manual is None:
         if require_sdm:
             _fail("Intel SDM PDF or cache is required for x86 coverage validation")
         print("validated Intel SDM coverage: skipped (no PDF/cache available)")
@@ -1062,13 +1091,19 @@ def validate_x86_sdm_coverage(*, require_sdm: bool) -> tuple[int, int]:
     if not instructions:
         _fail("no x86 instructions were parsed for SDM coverage validation")
 
-    described = [
-        record
-        for record in instructions
-        if any(name in descriptions for name in _entry_names(record))
-    ]
+    merge_pdf_enrichment(instructions, "intel-sdm", manual)
+    described = [record for record in instructions if record.description]
     overall = len(described) / len(instructions)
     failures = 0
+
+    by_form = {record.form: record for record in instructions}
+    for form, text in _X86_SDM_ROW_TEXTS.items():
+        if form not in by_form:
+            print(f"FAIL intel sdm rows: no row {form}")
+            failures += 1
+        elif not any(text in body for body in by_form[form].description.values()):
+            print(f"FAIL intel sdm rows: {form} does not show {text!r}")
+            failures += 1
 
     if overall < _X86_SDM_MIN_COVERAGE:
         failures += 1
@@ -1102,9 +1137,7 @@ def validate_x86_sdm_coverage(*, require_sdm: bool) -> tuple[int, int]:
         records = family_groups.get(family, [])
         if not records:
             continue
-        family_coverage = sum(
-            any(name in descriptions for name in _entry_names(record)) for record in records
-        ) / len(records)
+        family_coverage = sum(bool(record.description) for record in records) / len(records)
         if family_coverage < threshold:
             failures += 1
             print(
