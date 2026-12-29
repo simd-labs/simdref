@@ -87,6 +87,15 @@ def test_caller_fallback_stores_doc_via() -> None:
     assert row.description == "Return the zyx vote of the warp."
 
 
+def test_a_one_page_guide_names_the_section_not_its_first_chapter() -> None:
+    docs = _docs()
+    entry = dict(docs["guide"].pop("__zyx_vote_v1"), title="Introduction", heading="Zyx Vote")
+    docs["guide_archive"]["__zyx_vote_v1"] = entry
+    row = _row("__zyx_vote_v1")
+    apply_cuda_docs([row], {}, docs)
+    assert (row.doc_sources[0]["title"], row.doc_sources[0]["heading"]) == ("Zyx Vote", "")
+
+
 def test_name_containment_maps_helper_onto_api_name() -> None:
     docs = _docs()
     docs["guide"]["zyxAdd"] = {

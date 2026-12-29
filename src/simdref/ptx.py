@@ -120,7 +120,8 @@ def _heading_parts(heading: str) -> tuple[str, list[str]] | None:
     while index < len(heading) and (heading[index].isdigit() or heading[index] == "."):
         index += 1
     text = heading[index:].strip()
-    head, sep, tail = text.rpartition(":")
+    # The first colon: "mma.sp::ordered_metadata" has colons of its own.
+    head, sep, tail = text.partition(":")
     if not sep or not tail.strip():
         return None
     ops = [_op_prefix(part.strip()) for part in tail.split(",")]
@@ -312,7 +313,8 @@ def _leading_token(template: str) -> str | None:
     """Op-shaped leading token of a template line, else None.
 
     Optional brace groups directly in the token run ("frob{.fast}.vec")
-    are skipped, not part of the token.
+    are skipped, not part of the token. The dot before a group
+    ("sust.b.{1d,2d}") belongs to the group.
     """
     parts: list[str] = []
     index = 0
@@ -327,6 +329,8 @@ def _leading_token(template: str) -> str | None:
             close = template.find("}", index)
             if close < 0:
                 return None
+            if parts:
+                parts[-1] = parts[-1].removesuffix(".")
             index = close + 1
             if index >= len(template) or template[index] != ".":
                 break
@@ -668,7 +672,7 @@ def _sm_floors(prose: str) -> list[str]:
         index = end
 
 
-def _section_rows(body: str, section_id: str, title: str = "") -> list[dict[str, Any]]:
+def _section_rows(body: str, section_id: str) -> list[dict[str, Any]]:
     parts = _heading_parts(_heading(body))
     if parts is None:
         return []
@@ -692,9 +696,9 @@ def _section_rows(body: str, section_id: str, title: str = "") -> list[dict[str,
     floors = _sm_floors(_notes_prose(body, _RUBRIC_TARGET_NOTES))
     subs = _sub_sections(body, ops)
     url = resolve_url(PTX_ISA_DOC_URL, "#" + section_id)
-    from simdref.docblocks import build_tree, heading_of
+    from simdref.docblocks import build_tree, page_heading
 
-    doc_heading = heading_of(build_tree(body))
+    title = page_heading(build_tree(body))
     rows: list[dict[str, Any]] = []
     for template, qualifiers in entries:
         parsed = _template_parts(template, frozenset(qualifiers), ops)
@@ -739,7 +743,7 @@ def _section_rows(body: str, section_id: str, title: str = "") -> list[dict[str,
                         "url": url,
                         "page": PTX_ISA_DOC_URL,
                         "title": title,
-                        "heading": doc_heading,
+                        "heading": "",
                         "shared": False,
                         "sections": doc_sections,
                     }
@@ -827,11 +831,8 @@ def derive_rows(html: str) -> list[dict[str, Any]]:
     One row per catalog key. A section without a Syntax block yields no
     rows. A section that fails to parse is skipped; the walk continues.
     """
-    from simdref.docblocks import build_tree, page_title
-
     # 2^126, not 2126, once the tags are gone. "5th" keeps its form.
     html = html.replace("<sup>", "<sup>^").replace("<sup>^th<", "<sup>th<")
-    title = page_title(build_tree(html))
     rows: list[dict[str, Any]] = []
     pos = 0
     while True:
@@ -841,7 +842,7 @@ def derive_rows(html: str) -> list[dict[str, Any]]:
         start, end, section_id = section
         pos = start + 1
         try:
-            rows.extend(_section_rows(html[start:end], section_id, title))
+            rows.extend(_section_rows(html[start:end], section_id))
         except Exception:
             continue
 

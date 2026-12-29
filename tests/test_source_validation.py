@@ -210,6 +210,29 @@ def _has_local_sdm_material() -> bool:
     )
 
 
+class PtxNameValidationTests(unittest.TestCase):
+    def _run(self, heading: str, syntax: str) -> tuple[int, int]:
+        module = _load_validate_sources()
+        page = (
+            f'<section id="x-instructions-y"><h3>9.7.1. {heading}</h3>'
+            f'<p class="rubric">Syntax</p><pre><span></span>{syntax}</pre></section>'
+        )
+        module.fetch_ptx_isa_data = lambda: (page, None)
+        with contextlib.redirect_stdout(io.StringIO()):
+            return module.validate_ptx_instruction_names()
+
+    def test_each_name_of_a_heading_needs_a_row(self):
+        sync = "match.any.sync.b32 d, a;\nmatch.all.sync.b32 d, a;\n"
+        self.assertEqual(self._run("X Instructions: match.sync", sync), (1, 0))
+        self.assertEqual(self._run("X Instructions: match.sync, vote", sync), (2, 1))
+        # A heading that the parser cannot read gives no row at all.
+        self.assertEqual(self._run("X Instructions", sync), (1, 1))
+
+    def test_syntax_without_an_instruction_is_not_checked(self):
+        self.assertEqual(self._run("X Instructions: {}", "{ instructionList }\n"), (0, 0))
+        self.assertEqual(self._run("X Instructions: @", "@{!}p    instruction;\n"), (0, 0))
+
+
 class UopsRowValidationTests(unittest.TestCase):
     def _run_validator(self, module: Any, xml_path: Path, rows: Any = None) -> str:
         module.fetch_uops_xml = lambda: (xml_path, None)

@@ -20,6 +20,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `__riscv_vcpop_m_b1` and 56 other unmasked RVV intrinsics link to the unmasked instruction. Before, they linked to a masked form such as `vcpop.m [masked]`.
 - `vmla_f32` and 19 other Arm intrinsics do not show pseudocode as an instruction.
 - The summaries and descriptions of RISC-V vector instructions agree with the ISA manual.
+- PTX `vadd`, `vshl`, `vadd4` and the other video instructions, and `sust`, have their own rows. Before, a search did not find them.
+- The panel of a PTX instruction names the manual section, such as "Integer Arithmetic Instructions: add". Before, each one had the title "Introduction".
 - The formulas of the CUDA functions are readable: `erf` shows `2/√π ∫₀^(x) e^(−t²) dt`, and `__fma_rd` shows `x × y + z`. Before, they showed TeX source such as `\frac2\sqrt π` and `\times`.
 - The Intel intrinsics that take a rounding mode, an interval, a class mask or a string mode show the text of the Intel note. Before, 972 summaries ended with a mark such as `[getmant_note]`, and 196 of these intrinsics lacked a note.
 - The operation text of 1655 Arm intrinsics has one line for each list item. Before, the items ran together, such as `op1[i]op2[i]` for `svadclb_u32`.

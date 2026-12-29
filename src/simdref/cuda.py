@@ -320,12 +320,17 @@ def _doc_sources(
 ) -> list[dict[str, Any]]:
     """The row's own C.1 entry for the page that documents it."""
     sections = entry.get("sections") or []
+    title = str(entry.get("title") or "")
+    heading = str(entry.get("heading") or "")
+    if source == "cuda-guide-archive" and heading:
+        # One page holds the whole guide: its title names the first chapter.
+        title, heading = heading, ""
     block_entry: dict[str, Any] = {
         "source": source,
         "url": url,
         "page": resolve_url(page),
-        "title": str(entry.get("title") or ""),
-        "heading": str(entry.get("heading") or ""),
+        "title": title,
+        "heading": heading,
         "shared": bool(via) or any(bool(item.get("shared")) for item in sections),
         "sections": sections,
     }

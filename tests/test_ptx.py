@@ -614,3 +614,46 @@ def test_prose_reads_html_entities():
 
 def test_prose_has_no_link_icon():
     assert _prose('<p>Table 41 Operations<a href="#t">\uf0c1</a></p>') == "Table 41 Operations"
+
+
+def _section(section_id: str, heading: str, syntax: str) -> str:
+    return (
+        f'<section id="{section_id}"><h3><span class="section-number">9.7.1. </span>{heading}</h3>'
+        '<p class="rubric">Syntax</p>'
+        '<div class="highlight-text notranslate"><div class="highlight">'
+        f"<pre><span></span>{syntax}</pre></div></div></section>"
+    )
+
+
+def test_a_brace_group_after_a_dot_keeps_the_instruction():
+    syntax = (
+        "sust.b.{1d,2d,3d}{.cop}.vec.ctype.clamp  [a, b], c;  // unformatted\n"
+        "sust.p.{1d,2d,3d}.vec.b32.clamp          [a, b], c;  // formatted\n\n"
+        ".cop   = { .wb, .cg };\n.vec   = { none, .v2, .v4 };\n"
+        ".ctype = { .b8, .b32 };\n.clamp = { .trap, .zero };\n"
+    )
+    page = _section("surface-instructions-sust", "Surface Instructions: sust", syntax)
+    rows = derive_rows(page)
+    assert [(row["mnemonic"], row["form"]) for row in rows] == [
+        ("sust.b", "[a, b], c"),
+        ("sust.p.b32", "[a, b], c"),
+    ]
+    records = parse_ptx_instructions_payload(page)
+    assert pick_spelling(records, "sust.b.2d.v2.b32.trap").mnemonic == "sust.b"
+    assert pick_spelling(records, "sust.p.2d.v2.b32.trap").mnemonic == "sust.p.b32"
+
+
+def test_a_heading_keeps_the_colons_of_the_instruction_name():
+    (row,) = derive_rows(
+        _section(
+            "matrix-instructions-sparse-mma",
+            "Matrix Instructions: mma.sp, mma.sp::ordered_metadata",
+            "mma.spvariant.sync.row  d, a;\n.spvariant = {.sp, .sp::ordered_metadata};\n",
+        )
+    )
+    assert row["mnemonic"] == "mma.sp.sync.row"
+    assert row["category"] == "Matrix Instructions"
+    # The label is the section, not the first chapter of the page.
+    source = row["doc_sources"][0]
+    assert source["title"] == "Matrix Instructions: mma.sp, mma.sp::ordered_metadata"
+    assert source["heading"] == ""
