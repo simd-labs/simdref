@@ -16,6 +16,7 @@ from rich.console import Console
 from rich.panel import Panel
 from rich.rule import Rule
 from rich.table import Table
+from rich.text import Text
 
 from simdref.perf import (
     best_latency_labeled,
@@ -826,6 +827,11 @@ def perf_panel_border(kind: str) -> str:
     return _PERF_PANEL_BORDER.get(kind, "green")
 
 
+def add_literal_row(table: Table, *cells: object) -> None:
+    """Add a row whose cells show as written: "[tu]" is not a Rich style tag."""
+    table.add_row(*(Text(str(cell)) for cell in cells))
+
+
 def print_generic_table(
     rows: list[dict],
     title: str,
@@ -869,7 +875,7 @@ def print_generic_table(
                 rendered.append(display_uarch(str(value), mode=uarch_mode))
             else:
                 rendered.append(str(value))
-        table.add_row(*rendered)
+        add_literal_row(table, *rendered)
     console.print(Panel(table, title=title, border_style=border_style))
 
 
@@ -912,7 +918,7 @@ def print_perf_tables(rows: list[dict]) -> None:
         )
         for line in provenance_lines(group):
             # soft_wrap keeps the citation url in one piece for copying.
-            console.print(f"  [dim]{line}[/dim]", soft_wrap=True)
+            console.print(console.highlighter(Text(f"  {line}", style="dim")), soft_wrap=True)
 
 
 def latency_pair_rows(item) -> list[dict]:
@@ -968,7 +974,8 @@ def print_operand_block(item) -> None:
     table.add_column("flags")
     for operand in item.operand_details:
         rw = "".join(flag for flag in ("r", "w") if operand.get(flag) == "1")
-        table.add_row(
+        add_literal_row(
+            table,
             operand.get("idx", "-"),
             rw or "-",
             operand.get("type", "-"),
@@ -1022,7 +1029,7 @@ def print_mapping(kind, catalog, item, conn=None) -> None:
     table.add_column("summary")
     table.add_column("isa", width=12)
     for row in rows:
-        table.add_row(*row)
+        add_literal_row(table, *row)
     console.print(table)
 
 
@@ -1054,7 +1061,7 @@ _MEASUREMENT_EXCLUDE_KEYS = {
 def print_instruction_metadata(item) -> None:
     table = Table(show_header=False, box=None)
     for key, value in instruction_metadata_rows(item):
-        table.add_row(key, value)
+        add_literal_row(table, key, value)
     console.print(Panel(table, title="instruction metadata", border_style="magenta"))
 
 
@@ -1409,9 +1416,10 @@ def _print_section(title: str, body: str, expand: bool = True, math: bool = Fals
     lang = "tex" if math else _CODE_SECTION_LANG.get(title)
     if lang:
         syntax = Syntax(body, lang, theme="monokai", word_wrap=True)
-        console.print(Panel(syntax, title=title, border_style="dim"))
+        console.print(Panel(syntax, title=Text(title), border_style="dim"))
     else:
-        console.print(Panel(body, title=title, border_style="dim"))
+        text = console.highlighter(Text(body))
+        console.print(Panel(text, title=Text(title), border_style="dim"))
 
 
 # ---------------------------------------------------------------------------
@@ -1422,20 +1430,20 @@ def _print_section(title: str, body: str, expand: bool = True, math: bool = Fals
 def render_intrinsic(catalog, item, conn=None, short: bool = False, full: bool = False) -> None:
     """Render full intrinsic detail view to the terminal."""
     table = Table(show_header=False, box=None)
-    table.add_row("signature", item.signature or "-")
-    table.add_row("header", item.header or "-")
+    add_literal_row(table, "signature", item.signature or "-")
+    add_literal_row(table, "header", item.header or "-")
     sources = record_doc_sources(item)
     if sources:
         for label, url in doc_source_links(sources):
-            table.add_row(label, url)
+            add_literal_row(table, label, url)
     elif item.url:
-        table.add_row("source", item.url)
-    table.add_row("architecture", display_architecture(item.architecture))
-    table.add_row("isa", ", ".join(item.isa) or "-")
-    table.add_row("instructions", ", ".join(item.instructions) or "-")
-    table.add_row("category", category_display_text(item))
+        add_literal_row(table, "source", item.url)
+    add_literal_row(table, "architecture", display_architecture(item.architecture))
+    add_literal_row(table, "isa", ", ".join(item.isa) or "-")
+    add_literal_row(table, "instructions", ", ".join(item.instructions) or "-")
+    add_literal_row(table, "category", category_display_text(item))
     if item.description:
-        table.add_row("description", item.description)
+        add_literal_row(table, "description", item.description)
     for key in (
         "reference_url",
         "argument_preparation",
@@ -1447,16 +1455,16 @@ def render_intrinsic(catalog, item, conn=None, short: bool = False, full: bool =
         "mask_policy",
     ):
         if item.metadata.get(key):
-            table.add_row(key, item.metadata[key])
-    table.add_row("notes", "; ".join(item.notes) or "-")
+            add_literal_row(table, key, item.metadata[key])
+    add_literal_row(table, "notes", "; ".join(item.notes) or "-")
     linked = linked_instruction_records(catalog, item, conn=conn)
     primary = linked[0] if linked else None
     if primary:
         for key, value in instruction_metadata_rows(primary):
             if key == "summary":
                 continue
-            table.add_row(key, value)
-    console.print(Panel(table, title=f"intrinsic: {item.name}", border_style="cyan"))
+            add_literal_row(table, key, value)
+    console.print(Panel(table, title=Text(f"intrinsic: {item.name}"), border_style="cyan"))
     if not short and sources:
         print_doc_sources(sources)
     elif not short:
@@ -1470,7 +1478,10 @@ def render_intrinsic(catalog, item, conn=None, short: bool = False, full: bool =
         console.print(Rule("intrinsic to instruction mapping", style="cyan"))
         print_mapping("instruction", catalog, item, conn=conn)
         console.print(
-            Rule(f"instruction details: {display_instruction_title(primary)}", style="magenta")
+            Rule(
+                Text(f"instruction details: {display_instruction_title(primary)}"),
+                style="magenta",
+            )
         )
         print_operand_block(primary)
         print_perf_tables(measurement_rows(primary))
@@ -1484,17 +1495,17 @@ def render_instruction_sections(
     sources = record_doc_sources(item)
     if include_title:
         table = Table(show_header=False, box=None)
-        table.add_row("mnemonic", item.mnemonic)
-        table.add_row("form", display_instruction_form(item.form))
-        table.add_row("architecture", display_architecture(item.architecture))
-        table.add_row("isa", display_isa(item.isa))
+        add_literal_row(table, "mnemonic", item.mnemonic)
+        add_literal_row(table, "form", display_instruction_form(item.form))
+        add_literal_row(table, "architecture", display_architecture(item.architecture))
+        add_literal_row(table, "isa", display_isa(item.isa))
         for key, value in metadata_and_link_rows(item, sources):
             if key != "isa":
-                table.add_row(key, value)
+                add_literal_row(table, key, value)
         console.print(
             Panel(
                 table,
-                title=f"instruction: {display_instruction_title(item)}",
+                title=Text(f"instruction: {display_instruction_title(item)}"),
                 border_style="magenta",
             )
         )
@@ -1534,5 +1545,5 @@ def render_search_results(
     table.add_column("cpi", width=5)
     table.add_column("summary", min_width=18, overflow="fold")
     for index, (result, arch, isa, lat, cpi) in enumerate(results, start=1):
-        table.add_row(str(index), result.title, arch, isa, lat, cpi, result.subtitle)
+        add_literal_row(table, index, result.title, arch, isa, lat, cpi, result.subtitle)
     console.print(table)

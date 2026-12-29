@@ -1,6 +1,7 @@
 """Tests for simdref.display helpers."""
 
 import unittest
+from unittest.mock import patch
 from types import SimpleNamespace
 
 from simdref.display import (
@@ -386,6 +387,51 @@ class InstructionMarkdownTests(unittest.TestCase):
 
     def test_isa_row_shown_once(self):
         self.assertEqual(self.text.count("**isa.**"), 1)
+
+
+class LiteralCliTextTests(unittest.TestCase):
+    """The CLI tables print bracketed catalog text as written."""
+
+    def test_instruction_and_search_output_keep_brackets(self):
+        from simdref.display import (
+            console,
+            print_description_sections,
+            render_instruction,
+            render_search_results,
+        )
+        from simdref.models import Catalog, InstructionRecord
+        from simdref.search import SearchResult
+
+        record = InstructionRecord(
+            mnemonic="vaadd.vv [tu]",
+            form="vaadd.vv [tu]",
+            summary="adds [mu] [/x]",
+            operand_details=[{"idx": "0", "name": "Z[#0]"}],
+            arch_details={"c[tum]": {"measurement": {"latency": "1", "ports": "[p]"}}},
+        )
+        hit = SearchResult(
+            kind="instruction", key="k", title="v [tumu]", subtitle="s [/]", score=0.0
+        )
+        catalog = Catalog(
+            intrinsics=[], instructions=[record], sources=[], generated_at="2026-01-01"
+        )
+        with patch.object(console, "_width", 200), console.capture() as capture:
+            render_instruction(catalog, record)
+            render_search_results([(hit, "-", "[i]", "-", "-")])
+            print_description_sections({"Notes [a]": "body [b] [/x]"}, full=True)
+        out = capture.get()
+        for part in (
+            "vaadd.vv [tu]",
+            "[mu] [/x]",
+            "Z[#0]",
+            "[p]",
+            "v [tumu]",
+            "s [/]",
+            "[i]",
+            "Notes [a]",
+            "body [b] [/x]",
+        ):
+            self.assertIn(part, out)
 
 
 if __name__ == "__main__":
