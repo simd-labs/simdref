@@ -8,16 +8,23 @@ src/simdref/
   ingest.py        Public ingest entrypoints and compatibility wrappers
   ingest_sources.py  Source fetch for Intel and Arm bundles
   ingest_catalog.py  Parse, link, assemble Catalog records
+  ingest_arm_forms.py  Match ACLE instruction references to catalog forms
+  arm_instructions.py, riscv.py, ptx.py, cuda.py  Parsers for one architecture
   ingest_pdf.py    PDF enrichment cache/load/merge dispatch
-  storage.py       JSON and SQLite persistence, FTS5 search
+  storage.py       msgpack and SQLite persistence, FTS5 search
   search.py        Fuzzy ranking with intent detection
+  filters.py       ISA family, sub-ISA, category and preset filters for CLI/TUI/export
+  annotate.py      Assembly annotation with summaries and perf
+  asm_identity.py  Assembly line to catalog row through llvm-mc encodings
+  asmline.py, catkey.py, operands.py  Text scanners for the operand matcher
   perf.py          Latency/throughput extraction helpers
+  perf_sources/    Vendored perf tables, llvm-mca rows, merge order
   queries.py       Record-linking and lookup helpers
   display.py       Rich terminal formatting
   pdfrefs.py       PDF reference helpers shared by CLI/TUI/export
   cli.py           Typer commands and smart lookup dispatch
-  lsp.py           JSON-RPC language server (hover, completion)
-  tui.py           Curses-based interactive search
+  lsp.py           JSON-RPC language server (hover, completion, inlay hints)
+  tui.py           Textual-based interactive search
   manpages.py      Roff manpage generation
   export.py        Site-data JSON export for the simdref-web static app
   pdfparse/        Source-pluggable PDF enrichment + registry
@@ -70,7 +77,7 @@ export.py   cli.py / lsp.py
 ## Storage strategy
 
 - `catalog.msgpack` holds the full catalog snapshot for portability and offline use. `_write_atomic` writes a random sibling temp file, copies the file mode to it, then replaces the published file with `os.replace`.
-- `catalog.db` holds FTS5 search with BM25 ranking for CLI `search`, `show`, `complete`, `llm`. simdref rebuilds the database when `schema_version` is stale. `build_sqlite` writes a sibling `.tmp` and replaces the published file atomically.
+- `catalog.db` holds FTS5 search with BM25 ranking for CLI lookups and `llm`. simdref rebuilds the database when `schema_version` is stale. `build_sqlite` writes a sibling `.tmp` and replaces the published file atomically.
 
 ## Search algorithm
 
@@ -87,10 +94,11 @@ In the CLI path, FTS5 gives the candidate set (`max(limit * 6, 60)` rows per tab
 
 ## Multi-architecture ingest
 
-- Architecture-specific bundles assemble the catalog, not one implicit x86 path.
+- Architecture-specific bundles assemble the catalog.
 - The x86 bundle is Intel intrinsics + uops.info.
-- The Arm bundle covers the `arm` family with `AArch64` documentation in v1 (ACLE intrinsics, A64 instruction docs).
-- `IntrinsicRecord.architecture` and `InstructionRecord.architecture` use `x86` or `arm`.
+- The Arm bundle is ACLE intrinsics + A64 instructions.
+- The RISC-V bundle is RVV intrinsics + unified-db instructions. The NVIDIA bundle is CUDA intrinsics + PTX instructions.
+- `IntrinsicRecord.architecture` is `x86`, `arm`, `riscv` or `cuda`. `InstructionRecord.architecture` is `x86`, `arm`, `riscv` or `ptx`.
 - Instruction storage keys are architecture-aware where display mnemonics or forms collide.
 
 ## x86 support matrix

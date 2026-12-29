@@ -142,34 +142,31 @@ Dev commands
 
 ## Data sources
 
-| Source                  | What                                                    | Entries¹            |
-| ----------------------- | ------------------------------------------------------- | ------------------- |
-| Intel Intrinsics Guide  | Signatures, descriptions, ISA, categories               | 7,757 intrinsics    |
-| uops.info               | Instructions, operands, latency, throughput, ports      | 22,113 instructions |
-| Arm ACLE (NEON, SVE)    | Intrinsic signatures and descriptions                   | 13,493 intrinsics   |
-| Arm AARCHMRS (A64)      | Base instruction forms and operand tables               | live-only²          |
-| riscv-rvv-intrinsic-doc | RVV intrinsics with deterministic instruction refs      | 77,285 intrinsics   |
-| RISC-V unified-db       | RVV instruction forms, ISA tags, description, operation | 3,666 instructions  |
-| NVIDIA PTX ISA          | Instruction ops, syntax, qualifiers, versions, sm_XX    | 478 instructions    |
-| CUDA intrinsics         | Device intrinsics from clang CUDA headers               | 585 intrinsics      |
-| Intel Guide perf tables | Per-core latency and throughput                         | 9,134 rows          |
-| Intel Optimization Ref. | Latency and throughput tables (volume 2)                | 3,155 rows          |
-| InstLatX64              | Measured latency and throughput dumps                   | 16,235 rows         |
-| AMD Software Opt. Guide | Latency workbooks, Zen 1 to Zen 5                       | 8,386 rows          |
-| Arm Neoverse SWOPT      | Instruction tables for 8 CPUs                           | 10,213 rows         |
+| Source                  | What                                                 | Entries¹            |
+| ----------------------- | ---------------------------------------------------- | ------------------- |
+| Intel Intrinsics Guide  | Signatures, descriptions, ISA, categories            | 7,757 intrinsics    |
+| uops.info               | Instructions, operands, latency, throughput, ports   | 22,113 instructions |
+| Arm ACLE (NEON, SVE)    | Intrinsic signatures and descriptions                | 13,493 intrinsics   |
+| Arm AARCHMRS (A64)      | Instruction forms and operand tables                 | 4,657 instructions  |
+| riscv-rvv-intrinsic-doc | RVV intrinsics with deterministic instruction refs   | 77,285 intrinsics   |
+| RISC-V unified-db       | Instruction forms, ISA tags, description, operation  | 3,666 instructions  |
+| NVIDIA PTX ISA          | Instruction ops, syntax, qualifiers, versions, sm_XX | 532 instructions    |
+| CUDA intrinsics         | Device intrinsics from clang CUDA headers            | 627 intrinsics      |
+| Intel Guide perf tables | Per-core latency and throughput                      | 9,134 rows          |
+| Intel Optimization Ref. | Latency and throughput tables (volume 2)             | 3,155 rows          |
+| InstLatX64              | Measured latency and throughput dumps                | 16,235 rows         |
+| AMD Software Opt. Guide | Latency workbooks, Zen 1 to Zen 5                    | 8,386 rows          |
+| Arm Neoverse SWOPT      | Instruction tables for 8 CPUs                        | 10,213 rows         |
 
 ¹ Counts from the vendored snapshot. See
 [`docs/coverage/summary.json`](docs/coverage/summary.json) for parity
 against upstream and [`docs/SOURCES.md`](docs/SOURCES.md) for licenses.
 
+Each perf row carries a `(measured, <core>)` or `(modeled, <core>)` tag.
+
 ### Removal requests
 
 Some sources in [`docs/SOURCES.md`](docs/SOURCES.md) do not state a licence. If you own one of these sources and want simdref to stop using it, open an issue at <https://github.com/simd-labs/simdref/issues>. The maintainers then remove the data and the links from the next release.
-
-² The full AARCHMRS A64 spec needs a live fetch or a tarball under
-`vendor/arm/`.
-
-Each perf row carries a `(measured, <core>)` or `(modeled, <core>)` tag.
 
 ### Scope
 
@@ -177,7 +174,8 @@ Each perf row carries a `(measured, <core>)` or `(modeled, <core>)` tag.
   uops.info, InstLatX64 and the Intel Optimization Ref. Modeled rows come
   from the Intel Intrinsics Guide, AMD and Arm vendor guides, and the LLVM
   scheduling models.
-- RISC-V coverage is RVV only, not scalar or privileged ISA.
+- RISC-V intrinsics cover RVV only. The instructions cover the vector, scalar
+  and privileged ISA.
 
 ## Development
 
@@ -185,7 +183,7 @@ Each perf row carries a `(measured, <core>)` or `(modeled, <core>)` tag.
 git clone https://github.com/simd-labs/simdref.git
 cd simdref
 python3 -m venv .venv
-.venv/bin/pip install -e '.[ingest]'
+.venv/bin/pip install -e '.[ingest]' pytest
 .venv/bin/isa build          # needs llvm-mca 21+
 .venv/bin/python -m pytest tests/ -v
 ```

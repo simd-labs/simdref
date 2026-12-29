@@ -10,7 +10,7 @@ git clone https://github.com/simd-labs/simdref.git
 cd simdref
 python3 -m venv .venv
 source .venv/bin/activate
-pip install -e '.[ingest]'
+pip install -e '.[ingest]' pytest pytest-cov
 isa update     # download the pre-built catalog
 isa doctor     # check the install
 ```

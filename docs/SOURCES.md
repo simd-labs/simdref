@@ -32,7 +32,7 @@ Run `python tools/audit_coverage.py report` for live coverage. Snapshot at `docs
 - License: Arm Developer site terms. ACLE spec: Apache-2.0.
 - Refresh: follows ACLE releases.
 - Outage: since 2026-12 the URL returns 404. The build then reads the JSON files in `vendor/arm/`, else the `upstream-cache` release asset `arm-intrinsics.zip`. A maintainer uploads that asset by hand from a good copy. No workflow refreshes it. The build log names the source.
-- Gaps: about 30% of upstream entries missing. The audit normalizes upstream names by stripping bracketed alternatives (`[__arm_]vddupq[_n]_u8` → `vddupq_u8`), so this is a real ingestion shortfall, probably on the SVE or MVE side. Repair: extend `parse_arm_intrinsics_payload` in `ingest_catalog.py`.
+- Gaps: the build skips the 2,471 Helium (MVE) entries and the 68 entries with no SIMD set, such as MTE and MOPS. All Neon, SVE and SME entries are in the catalog.
 
 ### Arm AARCHMRS (A64 instructions)
 
@@ -40,7 +40,7 @@ Run `python tools/audit_coverage.py report` for live coverage. Snapshot at `docs
 - Format: tar.gz of JSON machine-readable spec files.
 - License: Arm EULA for the machine-readable spec.
 - Refresh: follows the Arm architecture revision (yearly).
-- Gaps: offline snapshots use the fixture sample. `SIMDREF_LIVE=1` covers the full spec.
+- Gaps: none for A64. The build does not read the A32 and T32 instruction sets.
 
 ### Arm A64 ISA XML briefs (Exploration Tools)
 
