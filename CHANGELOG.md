@@ -5,11 +5,12 @@ All notable changes to `simdref` are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.0.22], 2026-12-29
 
 ### Added
 
 - `annotate` shows the register latency of a load form beside its largest latency, and names the store-forward time of a store. The JSON output has `latency_register`, `latency_store_forward`, `cpi_min` and `cpi_max`.
+- `SIMDREF_DATA_DIR` moves the data directory. `SIMDREF_DB_IMMUTABLE=1` opens the catalog on a file system without working locks.
 
 ### Changed
 
@@ -25,6 +26,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `annotate` uses the same-register timing for zero idioms such as `xor eax, eax`.
 - `annotate` shows `??` for an AArch64 line that `llvm-mc` rejects, and prints a warning when `llvm-mc` is missing.
 - x86 rows without a uops.info title have a summary that says what they do.
+- `annotate` keeps the trailing comment of another tool, such as `objdump`, and adds the row after it.
+- `annotate --arch sapphirerapids` prints a note that the timings are those of Emerald Rapids.
+- LSP: a line with an x87 stack register, such as `fld %st(0)`, shows the x86 row.
+- The `mma` forms with `kind::f8f6f4`, the tensor-copy forms and `tcgen05.wait` of PTX have rows. The rows are in the next release catalog, after `isa update`.
+- A locked or unreadable catalog gives an error and does not start a rebuild.
 - `isa` ends without a traceback when the reader closes the pipe, for example `isa VPERMD | head -3`.
 - TUI: the footer keys work from the results list and the detail pane. The Annotate tab shows and copies operands such as `[rax]`.
 - `simdref build` works while the Arm intrinsics site returns 404. It reads the Arm JSON files on disk, else the cached `arm-intrinsics.zip`, and logs the source. It stops when it extracts zero Arm intrinsics.
