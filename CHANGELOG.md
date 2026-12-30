@@ -64,6 +64,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `_mm256_dpbusd_epi32` and 374 other intrinsics with more than one catalog row show the ISA of each row.
 - TUI: a result that contains the query as a whole word ranks first.
 - Shell completion works in `bash`, `zsh` and `fish`.
+- `isa llm query --format markdown` names each instruction by its form and lists its intrinsics after the summary. Before, `VADDPS (XMM, K, XMM, XMM)` had the name `_mm_mask_add_ps`, and a Markdown viewer hid operands such as `<Xn|SP>`.
 - `isa man` shows each section of the record, with its line breaks. Before, it left out sections such as the operation of an intrinsic, the opcode table, the exceptions of the protected mode and the syntax of a PTX row, and it joined the lines of the timing list. The page of an overloaded RVV intrinsic shows each prototype.
 - `isa man FABS` shows the instruction, and `isa man fabs` the CUDA function. Before, both showed the function. The same applies to `FMAX`, `FMIN`, `UMAX` and `UMIN`.
 - `apropos` shows the summary of each page of `isa install-manpages` that has one. Before, 3339 pages, such as `DIV` and `MUL`, had the text "(unknown subject)".

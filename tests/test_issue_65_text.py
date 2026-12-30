@@ -189,13 +189,17 @@ class EmptySummaryReaderTests(unittest.TestCase):
     def test_llm_markdown_prints_no_separator_for_empty_summary(self):
         from simdref.cli import _llm_format_markdown
 
-        row = {"intrinsic": ["__riscv_vaadd_vv_i8m1"], "isa": ["V"], "summary": ""}
+        row = {"query": "vaadd.vv", "intrinsic": [], "isa": ["V"], "summary": ""}
         md = _llm_format_markdown({"query": "vaadd.vv", "mode": "search", "results": [row]})
         line = md.splitlines()[-1]
-        self.assertEqual(line, "- **__riscv_vaadd_vv_i8m1** `V`")
-        row["summary"] = "Adds."
+        self.assertEqual(line, "- **`vaadd.vv`** `V`")
+        row |= {"summary": "Adds.", "intrinsic": ["__riscv_a", "__riscv_b"]}
         md = _llm_format_markdown({"query": "vaadd.vv", "mode": "search", "results": [row]})
-        self.assertEqual(md.splitlines()[-1], "- **__riscv_vaadd_vv_i8m1** `V` — Adds.")
+        line = "- **`vaadd.vv`** `V` — Adds. Intrinsics: `__riscv_a`, `__riscv_b`"
+        self.assertEqual(md.splitlines()[-1], line)
+        row = {"query": "_mm_foo", "intrinsic": "_mm_foo", "isa": ["SSE"], "summary": "Foo."}
+        md = _llm_format_markdown({"query": "foo", "mode": "search", "results": [row]})
+        self.assertEqual(md.splitlines()[-1], "- **`_mm_foo`** `SSE` — Foo.")
 
     def test_search_subtitle_is_empty_for_empty_summary(self):
         from simdref.search import search_records

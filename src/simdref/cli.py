@@ -1634,12 +1634,14 @@ def _llm_format_markdown(payload: dict) -> str:
         lines.append(f"**{len(items)} search result(s)**")
     lines.append("")
     for r in items:
-        title = r.get("intrinsic") or r.get("query") or ""
-        if isinstance(title, list):
-            title = ", ".join(title)
-        summary = (r.get("summary") or "").strip()
-        isa = ", ".join(r.get("isa") or [])
-        lines.append(f"- **{title}** `{isa}`" + (f" — {summary}" if summary else ""))
+        # A Markdown viewer hides `<Xn|SP>` of an Arm form outside code marks.
+        line = f"- **`{r['query']}`** `{', '.join(r.get('isa') or [])}`"
+        if summary := (r.get("summary") or "").strip():
+            line += f" — {summary}"
+        linked = r.get("intrinsic")
+        if linked and isinstance(linked, list):
+            line += f" Intrinsics: `{'`, `'.join(linked)}`"
+        lines.append(line)
     return "\n".join(lines)
 
 
