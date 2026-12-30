@@ -129,6 +129,7 @@ from simdref.display import (
     display_isa,
     display_instruction_form,
     display_instruction_title,
+    display_record_form,
     display_uarch,
     doc_block_renderable,
     doc_group_title,
@@ -2219,7 +2220,7 @@ class SimdrefApp(App):
         """Related instruction entries for an intrinsic detail, like the web."""
         if conn is not None:
             return [
-                ("instruction", record.db_key, f"{record.key}  {record.summary}".strip())
+                ("instruction", record.db_key, f"{record.title}  {record.summary}".strip())
                 for record in linked_instruction_records(None, intrinsic, conn=conn)
             ]
         return [
@@ -2258,7 +2259,7 @@ class SimdrefApp(App):
         sources = record_doc_sources(item)
         meta = Table(show_header=False, box=None)
         add_literal_row(meta, "mnemonic", item.mnemonic)
-        add_literal_row(meta, "form", display_instruction_form(item.form))
+        add_literal_row(meta, "form", display_record_form(item))
         add_literal_row(meta, "isa", display_isa(item.isa))
         add_literal_row(meta, "summary", item.summary or "-")
         for key, value in metadata_and_link_rows(item, sources):
@@ -2437,13 +2438,13 @@ class SimdrefApp(App):
                     f"Instructions: {', '.join(display_instruction_form(key) for key in record.instructions)}"
                 )
         elif isinstance(record, InstructionRecord):
-            lines.append(display_instruction_form(record.key))
+            lines.append(display_instruction_title(record))
             if record.summary:
                 lines.append(record.summary)
             if record.isa:
                 lines.append(f"ISA: {', '.join(record.isa)}")
             if record.form:
-                lines.append(f"Form: {display_instruction_form(record.form)}")
+                lines.append(f"Form: {display_record_form(record)}")
         text = "\n".join(lines)
         self._copy_to_clipboard(text)
 

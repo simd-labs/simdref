@@ -257,7 +257,7 @@ def search_records(
                 SearchResult(
                     kind="instruction",
                     key=item.db_key,
-                    title=item.key,
+                    title=item.title,
                     subtitle=(item.summary or "").strip(),
                     score=score,
                 )

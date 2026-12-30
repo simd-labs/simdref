@@ -5,6 +5,7 @@ from __future__ import annotations
 import html
 import json
 from collections import Counter
+from collections.abc import Callable
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
@@ -598,6 +599,50 @@ def _render_assembly(assembly: dict[str, Any]) -> str:
     return "".join(parts).strip()
 
 
+def _has_text(body: dict[str, Any] | None, rules: dict[str, Any]) -> bool:
+    """False for the absent variant of an optional part: no symbol leads to a text."""
+    for sym in (body or {}).get("symbols") or []:
+        rule = rules[sym["rule_id"]] if "rule_id" in sym else {}
+        if "value" in sym or rule.get("default") or rule.get("choices"):
+            return True
+        if (rule.get("symbols") or {}).get("symbols"):
+            return True
+    return False
+
+
+def _manual_syntax(assembly: dict[str, Any], rules: dict[str, Any]) -> str:
+    """The assembler syntax as the Arm manual prints it: ``ADD <Xd>, <Xn>, #<imm>``."""
+    parts: list[str] = []
+    for sym in assembly.get("symbols") or []:
+        if "value" in sym:
+            parts.append(sym["value"])
+            continue
+        rule = rules[sym["rule_id"]]
+        # A rule has one body, a choice has one for each variant.
+        bodies = rule.get("choices") or [rule.get("symbols")]
+        filled = [body for body in bodies if _has_text(body, rules)]
+        optional = 0 < len(filled) < len(bodies)
+        text = rule.get("default") or rule.get("display")
+        if text is None:
+            variants = dict.fromkeys(_manual_syntax(body, rules) for body in filled)
+            text = "|".join(variants)
+            if len(variants) > 1 and not optional:
+                text = f"({text})"
+        # The manual puts an optional part in braces, but not a blank or "#".
+        if optional and text.strip(" #") and text[0] != "{":
+            text = f"{{{text}}}"
+        parts.append(text)
+    return " ".join("".join(parts).split())
+
+
+def _manual_form(mnemonic: str, assembly: dict[str, Any], rules: dict[str, Any]) -> str:
+    """The manual syntax in the layout of a key: ``ADD (<Xd>, <Xn>, #<imm>)``."""
+    suffix, _, operands = _manual_syntax(assembly, rules)[len(mnemonic) :].partition(" ")
+    if suffix.startswith("{") and not operands:  # RET{<Xn>}
+        suffix, operands = "", suffix
+    return f"{mnemonic}{suffix} ({operands})" if operands else f"{mnemonic}{suffix}"
+
+
 def _infer_aarchmrs_isa(group_path: list[str]) -> list[str]:
     joined = " ".join(group_path).lower()
     isa: list[str] = []
@@ -692,6 +737,7 @@ def _alias_children(
     operations: dict[str, Any],
     seen_keys: dict[tuple[str, str], tuple[int, int]],
     records: list[InstructionRecord],
+    set_syntax: Callable[[dict[str, Any], str, dict[str, Any], tuple[int, int]], None],
 ) -> None:
     """One named row per alias child of an instruction node (issue #65).
 
@@ -759,6 +805,7 @@ def _alias_children(
             "group": group_path[-1] if group_path else "",
         }
         metadata = {k: v for k, v in metadata.items() if v}
+        set_syntax(metadata, mnemonic, alias, (mask, match))
         records.append(
             InstructionRecord(
                 mnemonic=mnemonic,
@@ -790,15 +837,26 @@ def _records_from_aarchmrs_tree(payload: Any) -> list[InstructionRecord]:
 
     records: list[InstructionRecord] = []
     seen_keys: dict[tuple[str, str], tuple[int, int]] = {}
+    seen_syntax: dict[tuple[str, str], tuple[int, int]] = {}
     raw_operations = payload.get("operations")
     operations: dict[str, Any] = raw_operations if isinstance(raw_operations, dict) else {}
+    rules: dict[str, Any] = payload.get("assembly_rules") or {}
+
+    def set_syntax(
+        metadata: dict[str, Any], mnemonic: str, node: dict[str, Any], enc: tuple[int, int]
+    ) -> None:
+        """Give a row the text that the displays show in place of its key."""
+        if rules:
+            form = _manual_form(mnemonic, node["assembly"], rules)
+            name = str(node.get("name") or "").strip()
+            metadata["syntax"] = _claim_form(seen_syntax, mnemonic, form, enc, name)[1]
 
     def walk(node: dict[str, Any], group_path: list[str]) -> None:
         node_type = str(node.get("_type", ""))
         if node_type.endswith("Instruction"):
             # Alias children get their own named rows first (issue #65).
             start = len(records)
-            _alias_children(node, group_path, operations, seen_keys, records)
+            _alias_children(node, group_path, operations, seen_keys, records, set_syntax)
             alias_rows = records[start:]
             enc = _encodeset_mask_match(node.get("encoding"))
             if enc is None:
@@ -840,7 +898,7 @@ def _records_from_aarchmrs_tree(payload: Any) -> list[InstructionRecord]:
                             summary="Branch conditionally.",
                             architecture="arm",
                             isa=isa,
-                            metadata=dict(metadata),
+                            metadata=metadata | {"syntax": f"{cond_mnemonic} (<label>)"},
                             source="arm-a64",
                             enc_bits=enc_bits,
                             enc_mask=enc_mask | 0xF,
@@ -862,6 +920,7 @@ def _records_from_aarchmrs_tree(payload: Any) -> list[InstructionRecord]:
                 for alias_row in alias_rows:
                     alias_row.metadata["aliasof"] = form
                 return
+            set_syntax(metadata, mnemonic, node, (enc_mask, enc_match))
             summary = _aarchmrs_title(node, operations) or _generated_summary(
                 mnemonic, isa, node_opid
             )

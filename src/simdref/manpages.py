@@ -101,7 +101,7 @@ def intrinsic_page(
 
 def instruction_page(record: InstructionRecord) -> str:
     parts = [f'.TH "{record.mnemonic}" "7" "simdref" "simdref" "SIMD Instruction Reference"\n']
-    name = _roff_escape(record.key)
+    name = _roff_escape(record.title)
     if record.summary:
         name += f" \\- {_roff_escape(record.summary)}"
     parts.append(_section("NAME", name))

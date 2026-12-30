@@ -1578,7 +1578,7 @@ def link_records(intrinsics: list[IntrinsicRecord], instructions: list[Instructi
                     real = ptx_by_key.get(row.db_key, row)
                     if intrinsic.name not in real.linked_intrinsics:
                         real.linked_intrinsics.append(intrinsic.name)
-                    linked.append(real.key)
+                    linked.append(real.title)
                     ptx_matches.append(real)
                     resolved_refs.append(
                         dict(ref)
@@ -1590,7 +1590,7 @@ def link_records(intrinsics: list[IntrinsicRecord], instructions: list[Instructi
                             "match_count": "1",
                             "resolution": "ptx-spelling",
                             "key": real.db_key,
-                            "display_key": real.key,
+                            "display_key": real.title,
                         }
                     )
                 elif name:
@@ -1627,14 +1627,14 @@ def link_records(intrinsics: list[IntrinsicRecord], instructions: list[Instructi
             for instruction in matched:
                 if intrinsic.name not in instruction.linked_intrinsics:
                     instruction.linked_intrinsics.append(intrinsic.name)
-                linked.append(instruction.key)
+                linked.append(instruction.title)
                 resolved_refs.append(
                     dict(ref)
                     | resolved
                     | {
                         "architecture": instruction.architecture,
                         "key": instruction.db_key,
-                        "display_key": instruction.key,
+                        "display_key": instruction.title,
                     }
                 )
         intrinsic.instructions = list(dict.fromkeys(linked))

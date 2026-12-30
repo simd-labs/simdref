@@ -1,8 +1,7 @@
-"""FIXUI: display-layer template guard and per-row perf source labels.
+"""FIXUI: display-layer Arm titles and per-row perf source labels.
 
 Defect 4: upstream AARCHMRS rows keep raw <RULE> tokens in their record
-keys. Keys stay as they are; display strings must show only the mnemonic
-when the operand text holds an unexpandable token.
+keys. Keys stay as they are; display strings show the manual syntax.
 
 Defect 2: every perf row carries a compact source label; the group
 footer citations stay.
@@ -14,7 +13,7 @@ import unittest
 
 from simdref.display import (
     console,
-    display_instruction_form,
+    display_instruction_title,
     instruction_markdown,
     measurement_rows,
     print_mapping,
@@ -24,6 +23,7 @@ from simdref.export import _detail_chunks, _search_instructions, _web_measuremen
 from simdref.models import Catalog, InstructionRecord, IntrinsicRecord
 
 TOKEN_FORM = "FMUL (V0.<T_FMUL_HSD>, V1.<T_FMUL_HSD>, V2.<T_FMUL_HSD>)"
+SYNTAX = "FMUL (<Zd>.<T>, <Zn>.<T>, <Zm>.<T>)"
 
 
 def _token_record() -> InstructionRecord:
@@ -33,6 +33,7 @@ def _token_record() -> InstructionRecord:
         summary="Floating-point multiply.",
         architecture="arm",
         isa=["SVE"],
+        metadata={"syntax": SYNTAX},
     )
 
 
@@ -45,21 +46,21 @@ def _catalog(*instructions: InstructionRecord) -> Catalog:
     )
 
 
-class TemplateTokenGuardTests(unittest.TestCase):
-    def test_display_form_shows_only_the_mnemonic(self):
-        self.assertEqual(display_instruction_form(TOKEN_FORM), "FMUL")
-        self.assertEqual(
-            display_instruction_form("FADD (V0.4S, V1.4S, V2.4S)"),
-            "FADD (V0.4S, V1.4S, V2.4S)",
-        )
+class ArmTitleTests(unittest.TestCase):
+    def test_display_title_is_the_syntax(self):
+        self.assertEqual(display_instruction_title(_token_record()), SYNTAX)
 
     def test_markdown_hides_the_token(self):
-        self.assertNotIn("<T_FMUL_HSD>", instruction_markdown(_token_record()))
+        text = instruction_markdown(_token_record())
+        self.assertNotIn("<T_FMUL_HSD>", text)
+        self.assertIn(SYNTAX, text)
 
     def test_cli_render_hides_the_token(self):
         with console.capture() as capture:
             render_instruction(_catalog(_token_record()), _token_record(), short=True)
-        self.assertNotIn("<T_FMUL_HSD>", capture.get())
+        output = capture.get()
+        self.assertNotIn("<T_FMUL_HSD>", output)
+        self.assertIn(SYNTAX, output)
 
     def test_cli_mapping_hides_the_token(self):
         record = _token_record()
@@ -76,16 +77,16 @@ class TemplateTokenGuardTests(unittest.TestCase):
             print_mapping("instruction", _catalog(record), intrinsic)
         output = capture.get()
         self.assertNotIn("<T_FMUL_HSD>", output)
-        self.assertIn("FMUL", output)
+        self.assertIn("<Zd>", output)
 
     def test_export_display_strings_hide_the_token(self):
         catalog = _catalog(_token_record())
         detail = _detail_chunks(catalog)["FMU"][_token_record().db_key]
-        self.assertNotIn("<", detail["display_form"])
+        self.assertEqual(detail["display_form"], SYNTAX)
         search = _search_instructions(
             catalog, {item.db_key: ("-", "-") for item in catalog.instructions}
         )
-        self.assertNotIn("<", next(iter(search))["display_key"])
+        self.assertEqual(next(iter(search))["display_key"], SYNTAX)
 
 
 class PerfSourceLabelTests(unittest.TestCase):

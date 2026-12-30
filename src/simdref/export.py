@@ -36,7 +36,8 @@ from simdref.models import Catalog
 from simdref.display import (
     display_architecture,
     display_isa,
-    display_instruction_form,
+    display_instruction_title,
+    display_record_form,
     isa_families,
     isa_family,
     isa_subs,
@@ -181,8 +182,8 @@ def _intrinsic_search_fields(item) -> list[str]:
 
 
 def _instruction_search_fields(item) -> list[str]:
-    display_key = display_instruction_form(item.key)
-    display_form = display_instruction_form(item.form)
+    display_key = display_instruction_title(item)
+    display_form = display_record_form(item)
     return [
         strip_instruction_decorators(item.mnemonic or ""),
         display_key,
@@ -337,8 +338,8 @@ def _search_instructions(catalog: Catalog, instr_perf: dict[str, tuple[str, str]
             "lat": lat,
             "cpi": cpi,
             "display_architecture": display_architecture(item.architecture),
-            "display_key": display_instruction_form(item.key),
-            "display_form": display_instruction_form(item.form),
+            "display_key": display_instruction_title(item),
+            "display_form": display_record_form(item),
             "display_mnemonic": strip_instruction_decorators(item.mnemonic),
             "display_isa": display_isa(item.isa),
             "isa_families": isa_families(item.isa),
@@ -555,7 +556,7 @@ def _detail_chunks(catalog: Catalog) -> dict[str, dict]:
             "form": item.form,
             "architecture": item.architecture,
             "display_architecture": display_architecture(item.architecture),
-            "display_form": display_instruction_form(item.form),
+            "display_form": display_record_form(item),
             "display_mnemonic": strip_instruction_decorators(item.mnemonic),
             "summary": item.summary,
             "description": _section_pairs(item.description),

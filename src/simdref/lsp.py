@@ -1366,7 +1366,9 @@ def _hover_markdown(
         if meta:
             lines.append(" | ".join(meta))
         if intrinsic.instructions:
-            lines.append(f"Instructions: {', '.join(intrinsic.instructions[:6])}")
+            # In plain Markdown, "<Vd>" is an HTML tag and shows nothing.
+            forms = ", ".join(f"`{form}`" for form in intrinsic.instructions[:6])
+            lines.append(f"Instructions: {forms}")
         lat, cpi = intrinsic_perf_summary_runtime(conn, intrinsic, {})
         perf = []
         if lat != "-":

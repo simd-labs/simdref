@@ -101,13 +101,13 @@ def _rows_from_linked_instructions(
     for instruction in linked:
         if instruction.metrics:
             for arch, values in sorted(instruction.metrics.items()):
-                row = {"instruction": instruction.key, "uarch": arch}
+                row = {"instruction": instruction.title, "uarch": arch}
                 row.update(values)
                 rows.append(row)
         else:
             rows.append(
                 {
-                    "instruction": instruction.key,
+                    "instruction": instruction.title,
                     "uarch": "-",
                     "latency": "-",
                     "throughput": "-",

@@ -134,6 +134,7 @@ class InstructionRecord:
         fields = [
             self.mnemonic,
             self.form,
+            self.metadata.get("syntax", ""),
             self.summary,
             self.architecture,
             " ".join(self.isa),
@@ -150,6 +151,11 @@ class InstructionRecord:
     @property
     def db_key(self) -> str:
         return self._db_key
+
+    @property
+    def title(self) -> str:
+        """The key for the reader: an Arm key holds rule names and sample operands."""
+        return self.metadata.get("syntax") or self._key
 
     @property
     def operands(self) -> list[str]:
@@ -218,6 +224,12 @@ class InstructionRecord:
         # (metrics, operands). Otherwise the load dies with a TypeError.
         known = {item.name for item in fields(cls)}
         return cls(**{key: value for key, value in data.items() if key in known})
+
+
+def title_mnemonic(title: str) -> str:
+    """The mnemonic of a title: ``UMULL`` for ``UMULL{2} (<Vd>.<Ta>, ...)``."""
+    words = title.split("(")[0].split()
+    return words[0].split("{")[0].split("<")[0].rstrip(".") if words else ""
 
 
 @dataclass(slots=True)

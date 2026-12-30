@@ -22,7 +22,13 @@ from urllib.parse import quote
 
 import msgpack
 
-from simdref.models import Catalog, InstructionRecord, IntrinsicRecord, SourceVersion
+from simdref.models import (
+    Catalog,
+    InstructionRecord,
+    IntrinsicRecord,
+    SourceVersion,
+    title_mnemonic,
+)
 
 
 def derive_arm_arch(isa: list[str] | None, metadata: dict[str, str] | None) -> str | None:
@@ -565,7 +571,7 @@ def build_sqlite(catalog: Catalog, path: Path = SQLITE_PATH) -> None:
             payload = _pack_payload(record.to_dict())
             instr_summary = ""
             if record.instructions:
-                mnemonic = record.instructions[0].split("(")[0].split()[0].strip()
+                mnemonic = title_mnemonic(record.instructions[0])
                 instr_summary = _instr_summary.get(mnemonic, "")
             if not instr_summary and record.description:
                 instr_summary = record.description.split(".")[0] + "."
@@ -626,7 +632,7 @@ def build_sqlite(catalog: Catalog, path: Path = SQLITE_PATH) -> None:
                     metadata.get("split_attrs", ""),
                 ),
                 (
-                    record.key,
+                    record.title,
                     record.mnemonic,
                     record.form,
                     record.summary,

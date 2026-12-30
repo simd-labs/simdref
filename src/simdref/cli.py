@@ -80,7 +80,7 @@ from simdref.ingest_sources import (
     refresh_local_arm_a64_archive,
 )
 from simdref.manpages import write_manpages
-from simdref.models import IntrinsicRecord
+from simdref.models import IntrinsicRecord, title_mnemonic
 from simdref import perf
 from simdref.perf import variant_perf_summary
 from simdref.ptx import pick_spelling as _ptx_pick_spelling
@@ -727,7 +727,7 @@ def _find_instructions_fast(query: str):
         if exact is not None and exact.mnemonic.casefold() != query.strip().casefold():
             return [exact]
         parts = query.split()
-        mnemonic = parts[0] if parts else query
+        mnemonic = title_mnemonic(query)
         if "." in mnemonic:
             # A concrete PTX spelling resolves through the shared matcher
             # first: the row and the section that documents it.
@@ -741,11 +741,17 @@ def _find_instructions_fast(query: str):
         candidates = load_instructions_by_mnemonic_from_db(conn, mnemonic)
         if not candidates:
             return []
+        # A whole title names one form. Without its marks it can name two.
+        if mnemonic.casefold() != query.casefold():
+            titled = [item for item in candidates if item.title.casefold() == query.casefold()]
+            if titled:
+                return titled
         normalized_query = normalize_instruction_query(query)
         exact_candidates = [
             item
             for item in candidates
-            if normalize_instruction_query(item.key) == normalized_query
+            if normalized_query
+            in (normalize_instruction_query(item.key), normalize_instruction_query(item.title))
             or normalize_instruction_query(instruction_query_text(item)) == normalized_query
             or item.mnemonic.casefold() == query.casefold()
         ]
@@ -820,7 +826,7 @@ def _llm_instruction_payload(item) -> dict:
         item.arch_details, perf.record_iclass(item), item.operand_details
     )
     return {
-        "query": item.key,
+        "query": item.title,
         "intrinsic": item.linked_intrinsics,
         "isa": item.isa,
         "lat": lat,
@@ -1163,7 +1169,7 @@ def _print_non_interactive_summary(
             summary = aggregate_perf(rec, mode="avg", include_modeled=False)
             payload["variants"].append(
                 {
-                    "key": rec.key,
+                    "key": rec.title,
                     "summary": (rec.summary or "").strip() or None,
                     "aggregate": {
                         "latency_cycles": summary.latency,
@@ -1183,7 +1189,7 @@ def _print_non_interactive_summary(
         typer.echo(f"# {skipped} further variant(s) omitted: {canonical_arch} cannot execute them.")
     for rec in records:
         typer.echo("")
-        typer.echo(f"[{rec.key}]")
+        typer.echo(f"[{rec.title}]")
         if rec.summary:
             typer.echo(f"  {rec.summary.strip()}")
         if canonical_arch is not None:
@@ -1448,11 +1454,7 @@ def _render_manpage(conn, name: str) -> str | None:
 
     intrinsic = load_intrinsic_from_db(conn, name)
     if intrinsic is not None:
-        linked = []
-        for key in intrinsic.instructions:
-            record = load_instruction_from_db(conn, key)
-            if record is not None:
-                linked.append(record)
+        linked = linked_instruction_records(None, intrinsic, conn=conn)
         return intrinsic_page(intrinsic, linked_instructions=linked)
     rows = load_instructions_by_mnemonic_from_db(conn, name)
     if not rows and name != name.lower():

@@ -12,6 +12,7 @@ import time
 import unittest
 from pathlib import Path
 from unittest import mock
+from urllib.parse import unquote
 
 from simdref import lsp
 from simdref.lsp import _mnemonic_from_asm_line
@@ -847,7 +848,7 @@ class LspEndToEndTests(unittest.TestCase):
         hover = self.server.hover(uri, 0, 1)
         self.assertIsNotNone(hover, "fneg d0, d1 got no hover")
         value = hover["contents"]["value"]
-        self.assertIn("FNEG (D0, D1)", value)
+        self.assertIn("#arm:fneg (d0, d1)", unquote(value))
         self.assertNotIn("T_OPTION", value)
 
     def test_riscv_saved_registers_keep_the_riscv_form(self):

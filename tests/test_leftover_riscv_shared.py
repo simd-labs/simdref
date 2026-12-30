@@ -13,6 +13,7 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
+from urllib.parse import unquote
 
 from simdref.lsp import _hover_markdown, _hint_label, _mnemonic_from_asm_line
 from simdref.storage import SQLITE_PATH, load_instructions_by_mnemonic_from_db, open_db
@@ -46,15 +47,16 @@ TWO_ISA_MUL = [
     ("mul x0, fp, fp", "MUL"),
     ("mul a0, fp, fp", "mul"),
 ]
+# The link of a hover holds the key of the row.
 ARM_SCALAR_FP = [
-    ("fneg d0, d1", "FNEG (D0, D1)"),
-    ("fmov s0, s1", "FMOV (S0, S1)"),
-    ("fmadd s0, s1, s2, s3", "FMADD (S0, S1, S2, S3)"),
-    ("fdiv s0, s1, s2", "FDIV (S0, S1, S2)"),
-    ("ldr s1, [x11], #4", "LDR"),
-    ("sqadd s0, s1, s2", "SQADD"),
-    ("uqsub s0, s1, s2", "UQSUB"),
-    ("sqabs s0, s1", "SQABS"),
+    ("fneg d0, d1", "#arm:fneg (d0, d1)"),
+    ("fmov s0, s1", "#arm:fmov (s0, s1)"),
+    ("fmadd s0, s1, s2, s3", "#arm:fmadd (s0, s1, s2, s3)"),
+    ("fdiv s0, s1, s2", "#arm:fdiv (s0, s1, s2)"),
+    ("ldr s1, [x11], #4", "#arm:ldr "),
+    ("sqadd s0, s1, s2", "#arm:sqadd "),
+    ("uqsub s0, s1, s2", "#arm:uqsub "),
+    ("sqabs s0, s1", "#arm:sqabs "),
 ]
 
 
@@ -105,7 +107,7 @@ class RiscvSharedRegisterTests(unittest.TestCase):
             with self.subTest(line=line):
                 hover, hint = self._hover_and_hint(line)
                 self.assertIsNotNone(hover, f"{line} got no hover")
-                self.assertEqual(hover.splitlines()[1], want)
+                self.assertEqual(hover.splitlines()[1].split()[0], want)
                 self.assertIsNotNone(hint, f"{line} got no hint")
 
     def test_x86_line_never_shows_a_riscv_or_arm_form(self):
@@ -122,7 +124,7 @@ class RiscvSharedRegisterTests(unittest.TestCase):
             with self.subTest(line=line):
                 hover, hint = self._hover_and_hint(line)
                 self.assertIsNotNone(hover)
-                self.assertIn(fragment, hover)
+                self.assertIn(fragment, unquote(hover))
                 self.assertIsNotNone(hint)
 
 

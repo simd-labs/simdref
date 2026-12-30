@@ -581,7 +581,7 @@ def instruction_markdown(item, conn=None) -> str:
     terminal: metadata, every description section, the intrinsic mapping
     and the per-microarchitecture performance table, plus reference URLs.
     """
-    lines = [f"```asm\n{display_instruction_form(item.key)}\n```"]
+    lines = [f"```asm\n{display_instruction_title(item)}\n```"]
     lines.append(f"**isa.** {display_isa(item.isa)}")
     # The web app keys an entry by db_key. A display-key link opens no
     # detail page. It fills the query box instead.
@@ -712,20 +712,16 @@ def instruction_query_text(item) -> str:
     return " ".join([name, *tokens]).strip()
 
 
-def drop_template_tokens(text: str) -> str:
-    # A form whose operand text holds an unexpandable <RULE> token shows
-    # only the mnemonic on displays. Keys keep the token.
-    if "<" not in text:
-        return text
-    return text.split(" (", 1)[0].strip()
-
-
 def display_instruction_form(form: str) -> str:
-    return drop_template_tokens(strip_instruction_decorators(form or "")) or "-"
+    return strip_instruction_decorators(form or "") or "-"
 
 
 def display_instruction_title(item) -> str:
-    return display_instruction_form(item.key)
+    return display_instruction_form(item.title)
+
+
+def display_record_form(item) -> str:
+    return display_instruction_form(item.metadata.get("syntax") or item.form)
 
 
 def normalize_instruction_query(value: str) -> str:
@@ -1061,7 +1057,7 @@ def print_mapping(kind, catalog, item, conn=None) -> None:
     if kind == "instruction":
         rows = [
             (
-                display_instruction_form(instr.key),
+                display_instruction_title(instr),
                 display_architecture(instr.architecture),
                 instr.summary or "-",
                 ", ".join(instr.isa) or "-",
@@ -1565,7 +1561,7 @@ def render_instruction_sections(
     if include_title:
         table = Table(show_header=False, box=None)
         add_literal_row(table, "mnemonic", item.mnemonic)
-        add_literal_row(table, "form", display_instruction_form(item.form))
+        add_literal_row(table, "form", display_record_form(item))
         add_literal_row(table, "architecture", display_architecture(item.architecture))
         add_literal_row(table, "isa", display_isa(item.isa))
         for key, value in metadata_and_link_rows(item, sources):
