@@ -20,7 +20,7 @@ from typing import Any, Iterable, Iterator
 from simdref import perf
 from simdref.arm_instructions import _CONDITION_CODES
 from simdref.asm_identity import isa_by_acceptance
-from simdref.asmline import line_spans, split_comment
+from simdref.asmline import cut_asm_comment, line_spans, split_comment
 from simdref.catkey import (
     IMMEDIATE_ACCEPT,
     ISA_FAMILY,
@@ -33,6 +33,7 @@ from simdref.catkey import (
 )
 from simdref.lsp import NO_CATALOG_ROW, _classify_line, _document_arch, identity_keys
 from simdref.models import InstructionRecord
+from simdref.operands import strip_braces
 from simdref.perf_sources import cores, merge
 from simdref.regtable import REG_TABLE, reg_rows
 from simdref.storage import load_instruction_from_db, load_instructions_by_mnemonic_from_db
@@ -478,6 +479,12 @@ def parse_asm_line(line: str, *, track_positions: bool = False) -> AsmLine:
     return _asm_line(stripped, _objdump_records([stripped]).get(0), track_positions)
 
 
+def _operand_text(text: str) -> str:
+    if "/*" in text:
+        text = cut_asm_comment(text, lambda before, after: True)
+    return text.strip()
+
+
 def _asm_line(stripped: str, obj: _ObjdumpRecord | None, track_positions: bool) -> AsmLine:
     """Classify one line; ``obj`` is its _objdump_records entry, or None."""
     if not stripped.strip():
@@ -504,7 +511,7 @@ def _asm_line(stripped: str, obj: _ObjdumpRecord | None, track_positions: bool) 
                 raw=stripped,
                 indent=(stripped[: stripped.find(rest)] if rest in stripped else ""),
                 mnemonic=m[1],
-                operands=m[2].strip(),
+                operands=_operand_text(m[2]),
                 trailing_comment=comment.strip(),
                 address=address,
             )
@@ -528,7 +535,7 @@ def _asm_line(stripped: str, obj: _ObjdumpRecord | None, track_positions: bool) 
         raw=stripped,
         indent=m[0],
         mnemonic=m[1],
-        operands=m[2].strip(),
+        operands=_operand_text(m[2]),
         trailing_comment=comment.strip(),
         address=None,
     )
@@ -884,6 +891,151 @@ def _one_source_register(operands: str) -> bool:
     return len(parts) == 2 and parts[0] == parts[1]
 
 
+# The catalog drops the register of an implicit operand. These are the read ones
+# of each x86 mnemonic, in operand order. A mnemonic that is not here gets no name.
+_IMPLICIT_READS = {
+    **dict.fromkeys(("BLENDVPD", "BLENDVPS", "PBLENDVB", "SHA256RNDS2"), ("xmm0",)),
+    "CBW": ("al",),
+    "CWDE": ("ax",),
+    "CDQE": ("eax",),
+    "CWD": ("ax",),
+    "CDQ": ("eax",),
+    "CQO": ("rax",),
+    "SAHF": ("ah",),
+    **{
+        name + suffix: (register,)
+        for name in ("SCAS", "STOS")
+        for suffix, register in zip("BWDQ", ("al", "ax", "eax", "rax"))
+    },
+    **{
+        v + name + q: (f"{size}ax", f"{size}dx")
+        for v in ("", "V")
+        for name in ("PCMPESTRI", "PCMPESTRM")
+        for q, size in (("", "e"), ("Q", "r"))
+    },
+}
+# Here the register follows the width of the first operand: (accumulator, data).
+_ACCUMULATOR = {"8": ("al",), "16": ("ax", "dx"), "32": ("eax", "edx"), "64": ("rax", "rdx")}
+
+
+def _implicit_reads(record: InstructionRecord) -> dict[str, str]:
+    """``{idx: register}`` of the implicit registers that the form reads."""
+    reads = [
+        str(op.get("idx"))
+        for op in record.operand_details
+        if op.get("suppressed") == "1" and op.get("type") == "reg" and op.get("r") == "1"
+    ]
+    mnemonic = record.mnemonic.removeprefix("LOCK ")
+    names = _IMPLICIT_READS.get(mnemonic, ())
+    tokens = _form_operand_tokens(record.form)
+    width = tokens[0][1:].rstrip("LH") if tokens else ""  # "R8L" -> "8"
+    if registers := _ACCUMULATOR.get(width):
+        if mnemonic in ("CMPXCHG", "MUL", "IMUL"):
+            names = registers[:1]
+        elif mnemonic in ("DIV", "IDIV"):
+            names = ("ax",) if width == "8" else registers
+        elif mnemonic == "MULX":
+            names = registers[1:]
+    return dict(zip(reads, names)) if len(reads) == len(names) else {}
+
+
+def _full_register(name: str) -> str:
+    """One id for all widths of a register ("al", "eax" -> "a"; "ymm1" -> "v1")."""
+    if name[:3] in ("xmm", "ymm", "zmm"):
+        return "v" + name[3:]
+    if name[:1] == "r" and name[1:2].isdecimal():
+        return name.rstrip("bwd")
+    if len(name) == 3 and name[0] in "er":
+        name = name[1:]
+    if name in ("sil", "dil", "bpl", "spl"):
+        return name[:2]
+    return name[0] if name[:1] in "abcd" and name[1:] in ("l", "h", "x") else name
+
+
+def _takes_register(token: str, name: str) -> bool:
+    """Whether the form token (``R8L``, ``XMM``, ``CL``) takes the register *name*."""
+    if token in ("R8L", "R8H"):
+        return _x86_reg_class(name) == "R8"
+    if token in ("R16", "R32", "R64", "XMM", "YMM", "ZMM", "K"):
+        return _x86_reg_class(name) == token
+    if token in ("MM", "TMM"):
+        return name.rstrip("01234567") == token.lower()
+    return name.upper() == token
+
+
+def _line_registers(record: InstructionRecord, operands: str) -> dict[str, str]:
+    """``{idx: register}`` of one line, without the registers of its address.
+
+    Empty when an operand of the line does not fit the form.
+    """
+    parts = _split_operands(operands)
+    if "%" in operands:
+        parts.reverse()  # AT&T lists the sources first.
+    line: list[str] = []
+    for part in parts:
+        if base := strip_braces(part).strip():
+            line.append(base)
+        for group in part.split("{")[1:]:
+            mask = group.partition("}")[0].strip().lstrip("%").casefold()
+            if _x86_reg_class(mask) == "K":
+                line.append(mask)
+    explicit = [
+        op
+        for op in record.operand_details
+        if op.get("suppressed") != "1" and op.get("type") != "flags"
+    ]
+    tokens = _form_operand_tokens(record.form)
+    names = _implicit_reads(record)
+    # "pblendvb %xmm0, %xmm1, %xmm2" spells the implicit register.
+    while len(line) > len(tokens) and line[-1].lstrip("%").casefold() in names.values():
+        line.pop()
+    if not len(line) == len(tokens) == len(explicit):
+        return {}
+    address: set[str] = set()
+    for op, token, text in zip(explicit, tokens, line):
+        name = text.lstrip("%").casefold()
+        kind = op.get("type")
+        if kind == "reg" and _takes_register(token, name):
+            names[str(op["idx"])] = name
+        elif kind == "mem" and not text.startswith("$") and not _x86_reg_class(name):
+            words = "".join(char if char.isalnum() else " " for char in name).split()
+            address |= {_full_register(word) for word in words if _x86_reg_class(word)}
+        elif not (kind == "imm" and (text.startswith("$") or _is_number(text))):
+            return {}
+    for op in record.operand_details:
+        if op.get("type") == "flags":
+            names[str(op["idx"])] = "flags"
+    return {idx: name for idx, name in names.items() if _full_register(name) not in address}
+
+
+def _named_latencies(
+    record: InstructionRecord,
+    operands: str,
+    headline: float,
+    values: dict[str, float | None],
+) -> dict[str, float]:
+    """``{register: cycles}`` of the sources of the line that wait less than *headline*.
+
+    A register in two sources takes the largest value. A value of None is
+    unknown, and it hides its register.
+    """
+    names = _line_registers(record, operands)
+    merged: dict[str, tuple[str, float | None]] = {}
+    for idx, value in values.items():
+        if not (name := names.get(idx)):
+            continue
+        key = _full_register(name)
+        if key in merged:
+            name, other = merged[key]
+            value = None if value is None or other is None else max(value, other)
+        merged[key] = name, value
+    return {
+        name: value
+        for name, value in merged.values()
+        if value is not None and _below(value, headline)
+    }
+
+
 def _imm_kind(value: int) -> str:
     """Immediate slot kind sized like the narrowest encoding that holds *value*."""
     if value == 0:
@@ -1226,6 +1378,11 @@ class PerfSummary:
     # The low ends, set when the values are a range.
     latency_min: float | None = None
     cpi_min: float | None = None
+    # The archs of archs_used that gave the latency.
+    latency_archs: list[str] = field(default_factory=list)
+
+
+_AGG = {"avg": statistics.fmean, "median": statistics.median, "best": min, "worst": max}
 
 
 def _per_arch_value(details: dict[str, Any], value_fn) -> float | None:
@@ -1265,20 +1422,68 @@ def arch_latency_range(record: InstructionRecord, arch: str) -> tuple[float, flo
     return float(bounds[0]), float(bounds[1])
 
 
+def _fmt_split(register: float | None, store_forward: bool) -> str:
+    if register is not None:
+        return f" (reg {_fmt_num(register)}c)"
+    return " (store forward)" if store_forward else ""
+
+
 def fmt_arch_latency(record: InstructionRecord, arch: str, lat: float | None) -> str:
     """The latency text of a pinned row: ``MIN-MAXc`` for a stored range, else ``latc``.
 
     A memory form adds the register latency or names the store forward."""
     lat_range = arch_latency_range(record, arch)
     text = _fmt_num(lat) if lat_range is None else "-".join(map(_fmt_num, lat_range))
-    register, store_forward = _latency_split(record, arch)
-    if register is not None:
-        return f"{text}c (reg {_fmt_num(register)}c)"
-    return f"{text}c (store forward)" if store_forward else f"{text}c"
+    return f"{text}c{_fmt_split(*_latency_split(record, arch))}"
 
 
 def _latency_split(record: InstructionRecord, arch: str) -> tuple[float | None, bool]:
     return perf.latency_split((record.arch_details or {}).get(arch) or {}, record.operand_details)
+
+
+def _has_memory(record: InstructionRecord) -> bool:
+    return any(op.get("type") == "mem" for op in record.operand_details or [])
+
+
+def _by_source(record: InstructionRecord, used: list[str]) -> list[dict[str, float | None]]:
+    details = record.arch_details or {}
+    return [perf.latency_by_source(details.get(c) or {}, record.operand_details) for c in used]
+
+
+def _aggregate_split(
+    record: InstructionRecord, summary: PerfSummary, mode: str
+) -> tuple[float | None, bool]:
+    """:func:`perf.latency_split` over the archs that gave the latency."""
+    used = summary.latency_archs
+    if not used or not _has_memory(record):
+        return None, False
+    forwards = [_latency_split(record, core)[1] for core in used]
+    if any(forwards):
+        return None, all(forwards)
+    found = [values.values() for values in _by_source(record, used)]
+    if not all(found) or any(None in values for values in found):
+        return None, False
+    register = _AGG[mode]([max(values) for values in found])
+    return (register if _below(register, summary.latency) else None), False
+
+
+def _source_latencies(
+    record: InstructionRecord, used: list[str], mode: str
+) -> dict[str, float | None]:
+    """``{idx: cycles}`` of the sources that a row can name, over the archs *used*.
+
+    None marks a source that an arch of *used* does not time exactly. A memory
+    form names none when each arch gives all its register sources one value.
+    """
+    found = _by_source(record, used)
+    if _has_memory(record) and (
+        all(len(set(values.values())) < 2 for values in found)
+        or any(_latency_split(record, core)[1] for core in used)
+    ):
+        return {}
+    indices = sorted({idx for values in found for idx in values}, key=int)
+    columns = {idx: [values.get(idx) for values in found] for idx in indices}
+    return {idx: None if None in column else _AGG[mode](column) for idx, column in columns.items()}
 
 
 def _cpi_bounds(
@@ -1318,8 +1523,9 @@ def aggregate_perf(
 
     Spans = list[tuple[float, float]]
 
-    def collect(kinds: tuple[str, ...]) -> tuple[Spans, Spans, list[str]]:
+    def collect(kinds: tuple[str, ...]) -> tuple[Spans, Spans, list[str], list[str]]:
         lats: Spans = []
+        lat_archs: list[str] = []
         cpis: Spans = []
         archs: list[str] = []
         for core, details in arch_details.items():
@@ -1335,28 +1541,28 @@ def aggregate_perf(
             if lat_ok:
                 lat_range = arch_latency_range(record, core)
                 lats.append((lat_range[0] if lat_range else lat, lat))
+                lat_archs.append(core)
             if cpi_ok:
                 cpis.append((cpi_low, cpi))
-        return lats, cpis, archs
+        return lats, cpis, archs, lat_archs
 
-    lats, cpis, archs = collect(("measured",))
+    lats, cpis, archs, lat_archs = collect(("measured",))
     source_kind = "measured"
     if not archs and include_modeled:
-        lats, cpis, archs = collect(("modeled",))
+        lats, cpis, archs, lat_archs = collect(("modeled",))
         source_kind = "modeled"
     if not archs:
         # Last-ditch: anything at all.
-        lats, cpis, archs = collect(("measured", "modeled"))
+        lats, cpis, archs, lat_archs = collect(("measured", "modeled"))
         source_kind = "mixed"
 
     def reduce(spans: Spans) -> tuple[float | None, float | None]:
         """``(low, high)`` by *mode*; low is None when both show the same."""
         if not spans:
             return None, None
-        pick = {"avg": statistics.fmean, "median": statistics.median, "best": min, "worst": max}
-        if mode not in pick:
+        if mode not in _AGG:
             raise ValueError(f"unknown --agg mode: {mode}")
-        low, high = (pick[mode](side) for side in zip(*spans))
+        low, high = (_AGG[mode](side) for side in zip(*spans))
         return (None if _fmt_num(low) == _fmt_num(high) else low), high
 
     latency_min, latency = reduce(lats)
@@ -1369,6 +1575,7 @@ def aggregate_perf(
         n_archs=len(archs),
         source_kind=source_kind,
         archs_used=archs,
+        latency_archs=lat_archs,
     )
 
 
@@ -1383,6 +1590,11 @@ def _fmt_num(x: float | None) -> str:
     if float(x).is_integer():
         return f"{x:.1f}"
     return f"{x:.2f}"
+
+
+def _below(value: float, headline: float) -> bool:
+    """True when *value* is smaller than *headline* and prints as another number."""
+    return value < headline and _fmt_num(value) != _fmt_num(headline)
 
 
 def fmt_range(low: float | None, high: float | None) -> str:
@@ -1498,6 +1710,7 @@ def format_annotation(
     agg: str,
     include_modeled: bool,
     perf_summary: PerfSummary | None = None,
+    split: tuple[float | None, bool] | None = None,
 ) -> str:
     """Compose the comment fragment (without the leading ``# `` marker)."""
     parts: list[str] = []
@@ -1530,6 +1743,7 @@ def format_annotation(
                 suffix = f", {note}" if note else ""
                 tag = f"[{agg} of {summary.n_archs} archs, {summary.source_kind}{suffix}]"
             lat_text = f"{fmt_range(summary.latency_min, summary.latency)}c"
+            lat_text += _fmt_split(*(split or _aggregate_split(record, summary, agg)))
             cpi_text = fmt_range(summary.cpi_min, summary.cpi)
         perf_frag = f"lat={lat_text} cpi={cpi_text}{uops_frag} {tag}"
         parts.append(perf_frag)
@@ -1589,9 +1803,11 @@ _TAG = (
     rf"|\[(?:{_ARCH_IDS}), {_KIND}{_NOTE}\]"
     rf"|\[(?:avg|median|best|worst) of [0-9]+ archs, {_KIND}{_NOTE}\])"
 )
+# "reg 3.0c", or a register of the line or "flags" with its latency.
+_LATENCY_OF = r"(?:flags|[a-z]{1,3}[0-9]{0,2}[a-z]?) [0-9]+\.[0-9]{1,2}c"
 _ROW_GRAMMAR = re.compile(
     rf"(?:.* \| )?lat=(?:-?[0-9]+\.[0-9]{{1,2}}(?:--?[0-9]+\.[0-9]{{1,2}})?|-)c"
-    r"(?: \((?:reg [0-9]+\.[0-9]{1,2}c|store forward)\))?"
+    rf"(?: \((?:{_LATENCY_OF}(?:, {_LATENCY_OF})*|store forward)\))?"
     rf" cpi=(?:-?[0-9]+\.[0-9]{{1,2}}(?:-[0-9]+\.[0-9]{{1,2}})?|-)"
     rf"(?: uops=[0-9]+(?: microcoded)?)? {_TAG}"
 )
@@ -1619,14 +1835,25 @@ def _drop_rows(raw: str, known: Iterable[str] = ()) -> str:
         raw = raw[:cut]
 
 
-def _row_fields(record: InstructionRecord, opts: AnnotateOptions) -> dict[str, Any]:
-    """The JSON fields of a row, its annotation text among them."""
+def _row_fields(
+    record: InstructionRecord, opts: AnnotateOptions
+) -> tuple[dict[str, Any], tuple[float, dict[str, float | None]] | None]:
+    """The JSON fields of a row, its annotation text among them.
+
+    The second value is the headline latency and the source latencies, for a
+    row that can name operands of the line.
+    """
     # One aggregate per record: format_annotation and the fields below read
     # the same summary.
     summary = (
         aggregate_perf(record, mode=opts.agg, include_modeled=opts.include_modeled)
         if opts.arch is None
         else None
+    )
+    split = (
+        _latency_split(record, opts.arch)
+        if summary is None
+        else _aggregate_split(record, summary, opts.agg)
     )
     annotation = format_annotation(
         record,
@@ -1636,6 +1863,7 @@ def _row_fields(record: InstructionRecord, opts: AnnotateOptions) -> dict[str, A
         agg=opts.agg,
         include_modeled=opts.include_modeled,
         perf_summary=summary,
+        split=split,
     )
     if opts.arch is not None:
         lat_val, cpi_val, _ = arch_perf(record, opts.arch)
@@ -1666,11 +1894,6 @@ def _row_fields(record: InstructionRecord, opts: AnnotateOptions) -> dict[str, A
         cpi_range = arch_cpi_range(record, opts.arch)
         if cpi_range is not None:
             fields["cpi_min"], fields["cpi_max"] = cpi_range
-        register, store_forward = _latency_split(record, opts.arch)
-        if register is not None:
-            fields["latency_register"] = register
-        if store_forward:
-            fields["latency_store_forward"] = True
         # A single core is pinned, so its uop count is well defined. In the
         # aggregate case the count differs per core and both fields stay out.
         uops_val, microcoded_val = _uops_for(
@@ -1682,7 +1905,27 @@ def _row_fields(record: InstructionRecord, opts: AnnotateOptions) -> dict[str, A
             fields["uops"] = uops_val
         if microcoded_val is not None:
             fields["microcoded"] = microcoded_val
-    return fields
+    register, store_forward = split
+    if register is not None:
+        fields["latency_register"] = register
+    if store_forward:
+        fields["latency_store_forward"] = True
+    named = None
+    if opts.performance and record.architecture == "x86" and lat_val is not None:
+        used = summary.latency_archs if summary is not None else [opts.arch]
+        values = _source_latencies(record, used, opts.agg) if used else {}
+        if any(value is not None and _below(value, lat_val) for value in values.values()):
+            named = lat_val, values
+    return fields, named
+
+
+def _name_operands(fields: dict[str, Any], found: dict[str, float]) -> dict[str, Any]:
+    """The fields of a row with *found* in the latency path of its text."""
+    head, sep, tail = fields["annotation"].rpartition(" cpi=")
+    if "latency_register" in fields:
+        head = head.rpartition(" (reg ")[0]
+    text = ", ".join(f"{name} {_fmt_num(value)}c" for name, value in found.items())
+    return fields | {"annotation": f"{head} ({text}){sep}{tail}", "latency_operands": found}
 
 
 def _annotate_instruction(
@@ -1694,7 +1937,7 @@ def _annotate_instruction(
     identity_key: str | None = None,
     line_isa: str | None = None,
     line_number: int | None = None,
-    identity_cache: dict[tuple[str, bool], tuple[InstructionRecord, dict[str, Any]]] | None = None,
+    identity_cache: dict[tuple[str, bool], tuple] | None = None,
     foreign: bool = False,
 ) -> tuple[str, str, dict[str, Any] | None]:
     """Return the text above the line, the text after it and an optional JSON record.
@@ -1763,7 +2006,7 @@ def _annotate_instruction(
     # loaded and formatted once per key within one stream.
     same_register = _one_source_register(parsed.operands)
     cache_key = (identity_key, same_register) if identity_key else None
-    record, fields = (identity_cache or {}).get(cache_key, (None, None))
+    record, fields, named = (identity_cache or {}).get(cache_key, (None, None, None))
     if record is None and identity_key:
         record = load_instruction_from_db(conn, identity_key)
     if record is not None:
@@ -1828,9 +2071,11 @@ def _annotate_instruction(
             details = record.arch_details or {}
             same = {core: perf.same_register_details(row) for core, row in details.items()}
             record = replace(record, arch_details=same)
-        fields = _row_fields(record, opts)
+        fields, named = _row_fields(record, opts)
         if cache_key and identity_cache is not None:
-            identity_cache[cache_key] = (record, fields)
+            identity_cache[cache_key] = (record, fields, named)
+    if named and (found := _named_latencies(record, parsed.operands, *named)):
+        fields = _name_operands(fields, found)
     annotation = fields["annotation"]
 
     json_record: dict[str, Any] = {"mnemonic": parsed.mnemonic, "known": True, **fields}
@@ -1872,7 +2117,7 @@ def annotate_stream(
     pending_src_file: str | None = None
     pending_src_line: int | None = None
     lookup_cache: dict[tuple[str, str | None], list[InstructionRecord]] = {}
-    identity_cache: dict[tuple[str, bool], tuple[InstructionRecord, dict[str, Any]]] = {}
+    identity_cache: dict[tuple[str, bool], tuple] = {}
     arch_out: list[str] = []
 
     stripped = [line.rstrip("\n") for line in lines]

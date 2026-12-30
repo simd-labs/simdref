@@ -139,6 +139,26 @@ def _starts_at_address(latency: dict[str, Any]) -> bool:
     return any(latency.get(key) for key in _ADDRESS_VALUE_KEYS)
 
 
+def _dependency_pairs(
+    details: dict[str, Any], operands: list[dict[str, Any]] | None
+) -> list[dict[str, Any]]:
+    """The operand pairs of one row that :func:`latency_bounds` reads."""
+    write_only = {
+        str(op.get("idx")) for op in operands or [] if op.get("w") == "1" and op.get("r") != "1"
+    }
+    kept = [
+        lat
+        for lat in details.get("latencies") or []
+        if str(lat.get("start_op")) not in write_only or _starts_at_address(lat)
+    ]
+    flags = {str(op.get("idx")) for op in operands or [] if op.get("type") == "flags"}
+    return [
+        lat
+        for lat in kept
+        if str(lat.get("target_op")) not in flags and latency_cycle_values([lat])
+    ] or kept
+
+
 def latency_bounds(
     details: dict[str, Any], operands: list[dict[str, Any]] | None = None
 ) -> tuple[str, str] | None:
@@ -159,23 +179,8 @@ def latency_bounds(
     pair stores a ``min-max`` range, else ``high``. Returns ``None`` when
     no pair has a numeric value.
     """
-    latencies = details.get("latencies") or []
-    write_only = {
-        str(op.get("idx")) for op in operands or [] if op.get("w") == "1" and op.get("r") != "1"
-    }
-    kept = [
-        lat
-        for lat in latencies
-        if str(lat.get("start_op")) not in write_only or _starts_at_address(lat)
-    ]
-    flags = {str(op.get("idx")) for op in operands or [] if op.get("type") == "flags"}
-    kept = [
-        lat
-        for lat in kept
-        if str(lat.get("target_op")) not in flags and latency_cycle_values([lat])
-    ] or kept
     spans: list[tuple[str, str]] = []
-    for value in latency_cycle_values(kept):
+    for value in latency_cycle_values(_dependency_pairs(details, operands)):
         low, _, high = str(value).partition("-")
         high = high or low
         if _is_numeric(low) and _is_numeric(high):
@@ -216,6 +221,33 @@ def latency_split(
         return None, True
     register = largest(("start_op", "target_op"))
     return (register if 0 <= register < float(bounds[1]) else None), False
+
+
+def latency_by_source(
+    details: dict[str, Any], operands: list[dict[str, Any]] | None
+) -> dict[str, float | None]:
+    """The largest latency from each register or flags source, by operand ``idx``.
+
+    A pair that ends in memory times a store and does not count. None marks a
+    source whose largest value is only an upper bound.
+    """
+    types = {str(op.get("idx")): op.get("type") for op in operands or []}
+    pairs = [
+        lat
+        for lat in details.get("latencies") or []
+        if types.get(str(lat.get("target_op"))) != "mem"
+    ]
+    found: dict[str, tuple[float, bool]] = {}
+    for lat in _dependency_pairs({"latencies": pairs}, operands):
+        start = str(lat.get("start_op"))
+        if types.get(start) not in ("reg", "flags"):
+            continue
+        exact = "1" not in (lat.get(f"{key}_is_upper_bound") for key in ("cycles", "max_cycles"))
+        for value in latency_cycle_values([lat]):
+            high = value.rpartition("-")[2]
+            if _is_numeric(high):
+                found[start] = max(found.get(start, (0.0, False)), (float(high), exact))
+    return {start: high if exact else None for start, (high, exact) in found.items()}
 
 
 def same_register_details(details: dict[str, Any]) -> dict[str, Any]:

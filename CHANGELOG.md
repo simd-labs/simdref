@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `annotate` names the registers of an x86 line that wait less than the latency of the row: `vpsllq %xmm1, %ymm2, %ymm3` gives `lat=4.0c (ymm2 1.0c)` on `--arch ADL-P`. Before, the row showed only the largest latency. The JSON record has these values in `latency_operands`.
+- The `annotate` row without `--arch` shows `(reg 3.12c)` or the register names on a memory form, and `(store forward)`, as the `--arch` row does. The JSON record has `latency_register` and `latency_store_forward`.
+- `annotate` reads a line with a block comment, such as `xorl %eax, %eax /* clear */`, as the same line without it. Before, the row showed the latency of two different registers.
 - `annotate` gives each x86 conditional jump a range, such as `cpi=0.50-4.92 [SKL, measured, not taken to taken]`. Before, `je` showed 0.50 and `jne` 4.92 on `skylake`, because uops.info took only the second jump. The ranges come with the next catalog: run `isa update`.
 - Other branches, calls and returns say what their cost depends on: `[depends on the target]`, or `if predicted` next to a model or vendor number. `loop` and `jrcxz` keep their measured number. Traps such as `int3`, `syscall`, `svc` and `ecall` show `depends on the handler`.
 - The `annotate` row without `--arch` shows latency and CPI ranges. The JSON record has them in `latency_min`, `latency_max`, `cpi_min` and `cpi_max`, and the branch label in `branch_cost`.

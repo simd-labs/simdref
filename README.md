@@ -109,7 +109,10 @@ each instruction line. The output stays valid assembly.
 
 With `--arch`, `lat=12.0c (reg 3.0c)` gives the latency from the memory operand,
 then the latency from the register operands. `(store forward)` marks the time of a
-store plus the load that reads the value back.
+store plus the load that reads the value back. Where the registers differ, the row
+names each one that waits less than the headline: `vpsllq %xmm1, %ymm2, %ymm3`
+gives `lat=4.0c (ymm2 1.0c)` on `--arch ADL-P`. Without `--arch`, the row shows these
+values only if each arch of the headline has them.
 
 ## Commands
 

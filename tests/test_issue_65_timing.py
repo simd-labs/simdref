@@ -20,6 +20,7 @@ from simdref.annotate import (
     annotate_stream,
     arch_latency,
     format_annotation,
+    parse_asm_line,
 )
 from simdref.display import measurement_rows
 from simdref.models import InstructionRecord, IntrinsicRecord
@@ -391,6 +392,12 @@ def test_one_source_register_ignores_the_destination():
     assert not same("%xmm1, %xmm0, %xmm0") and not same("xmm0, xmm0, xmm1")
 
 
+def test_a_block_comment_is_no_operand():
+    line = parse_asm_line("\txorl %eax, %eax /* a, b */")
+    assert line.operands == "%eax, %eax"
+    assert parse_asm_line("\tadd x0, x1, #1 /* a */").operands == "x0, x1, #1"
+
+
 def test_a_row_is_formatted_once_for_each_operand_case(monkeypatch):
     calls = []
     real = annotate_mod._row_fields
@@ -402,3 +409,210 @@ def test_a_row_is_formatted_once_for_each_operand_case(monkeypatch):
     records = json.loads("".join(annotate_stream(lines, opts=opts, conn=_FakeConn())))
     assert [rec["latency"] for rec in records] == [0.0, 1.0] * 3
     assert len(calls) == 2
+
+
+# The count of a shift waits longer than the value (ADL-P VPSLLQ: 1 and 4).
+VPSLLQ_ADL = _record(
+    "VPSLLQ (YMM, YMM, XMM)",
+    [_reg(1, r=False, w=True), _reg(2), _reg(3)],
+    "ADL-P",
+    [
+        {"start_op": "1", "target_op": "1", "cycles": "0"},
+        {"start_op": "2", "target_op": "1", "cycles": "1"},
+        {"start_op": "3", "target_op": "1", "cycles": "4"},
+    ],
+)
+
+
+def _vpsllq_bound(**cycles):
+    """VPSLLQ_ADL with *cycles* as upper bounds for its value operand."""
+    row = VPSLLQ_ADL.arch_details["ADL-P"]
+    flags = {f"{key}_is_upper_bound": "1" for key in cycles}
+    bound = {"start_op": "2", "target_op": "1", **cycles, **flags}
+    latencies = [bound if lat["start_op"] == "2" else lat for lat in row["latencies"]]
+    return replace(VPSLLQ_ADL, arch_details={"ADL-P": row | {"latencies": latencies}})
+
+
+_FLAGS_RW = {"idx": "3", "type": "flags", "r": "1", "w": "1"}
+ADC_R64 = _record(
+    "ADC (R64, R64)",
+    [_reg(1, w=True), _reg(2), _FLAGS_RW],
+    "SKL",
+    [
+        {"start_op": "1", "target_op": "1", "cycles": "1"},
+        {"start_op": "1", "target_op": "3", "cycles": "9"},
+        {"start_op": "2", "target_op": "1", "cycles": "3"},
+        {"start_op": "3", "target_op": "1", "cycles": "2"},
+    ],
+)
+MASKED_ZMM = _record(
+    "VPADDD (ZMM, K, ZMM, ZMM)",
+    [_reg(1, r=False, w=True), _reg(2), _reg(3), _reg(4)],
+    "SKX",
+    [
+        {"start_op": str(i), "target_op": "1", "cycles": c}
+        for i, c in ((2, "4"), (3, "3"), (4, "2"))
+    ],
+)
+
+
+def _implicit(idx, width=""):
+    return _reg(idx) | {"suppressed": "1", "width": width}
+
+
+PBLENDVB = _record(
+    "PBLENDVB (XMM, XMM)",
+    [_reg(1, w=True), _reg(2), _implicit(3, "128")],
+    "SKL",
+    [
+        {"start_op": str(i), "target_op": "1", "cycles": c}
+        for i, c in ((1, "2"), (2, "2"), (3, "1"))
+    ],
+)
+DIV_R32 = _record(
+    "DIV (R32)",
+    [_reg(1), _implicit(2) | {"w": "1"}, _implicit(3) | {"w": "1"}],
+    "SKL",
+    [
+        {"start_op": str(i), "target_op": "2", "cycles": c}
+        for i, c in ((1, "9"), (2, "7"), (3, "5"))
+    ],
+)
+ADD_LOAD = _record(
+    "ADD (R64, M64)",
+    [_reg(1, w=True), {"idx": "2", "type": "mem", "r": "1"}, _FLAGS_RW],
+    "SKL",
+    [
+        {"start_op": "1", "target_op": "1", "cycles": "1"},
+        {"start_op": "2", "target_op": "1", "cycles_addr": "6"},
+        {"start_op": "3", "target_op": "1", "cycles": "2"},
+    ],
+)
+
+
+@pytest.mark.parametrize(
+    ("record", "line", "text", "named"),
+    [
+        (VPSLLQ_ADL, "vpsllq %xmm1,%ymm2,%ymm3", "4.0c (ymm2 1.0c)", {"ymm2": 1.0}),
+        (VPSLLQ_ADL, "vpsllq ymm3, ymm2, xmm1", "4.0c (ymm2 1.0c)", {"ymm2": 1.0}),
+        (VPSLLQ_ADL, "vpsllq %xmm1,%ymm2,%ymm3 /* , */", "4.0c (ymm2 1.0c)", {"ymm2": 1.0}),
+        # "at most 1" and "2 to at most 3" are no times.
+        (_vpsllq_bound(cycles="1"), "vpsllq %xmm1,%ymm2,%ymm3", "4.0c", None),
+        (
+            _vpsllq_bound(min_cycles="2", max_cycles="3"),
+            "vpsllq %xmm1,%ymm2,%ymm3",
+            "2.0-4.0c",
+            None,
+        ),
+        # One register in two sources waits for the larger value.
+        (VPSLLQ_ADL, "vpsllq %xmm1,%ymm1,%ymm3", "4.0c", None),
+        # The line does not fit the form: no name.
+        (VPSLLQ_ADL, "vpsllq %eax,%ymm2,%ymm3", "4.0c", None),
+        (VPSLLQ_ADL, "vpsllq %ymm1,%ymm2,%ymm3", "4.0c", None),
+        # A pair that ends at the flags does not count (9c).
+        (ADC_R64, "adc %rbx,%rax", "3.0c (rax 1.0c, flags 2.0c)", {"rax": 1.0, "flags": 2.0}),
+        (
+            MASKED_ZMM,
+            "vpaddd %zmm1,%zmm2,%zmm3{%k1}{z}",
+            "4.0c (zmm2 3.0c, zmm1 2.0c)",
+            {"zmm2": 3.0, "zmm1": 2.0},
+        ),
+        (PBLENDVB, "pblendvb %xmm1,%xmm2", "2.0c (xmm0 1.0c)", {"xmm0": 1.0}),
+        (PBLENDVB, "pblendvb %xmm0,%xmm1,%xmm2", "2.0c (xmm0 1.0c)", {"xmm0": 1.0}),
+        (DIV_R32, "divl %ecx", "9.0c (eax 7.0c, edx 5.0c)", {"eax": 7.0, "edx": 5.0}),
+        (DIV_R32, "divl %edx", "9.0c (eax 7.0c)", {"eax": 7.0}),
+        # The register sources of a load differ, so they replace "reg".
+        (ADD_LOAD, "add (%rbx),%rax", "6.0c (rax 1.0c, flags 2.0c)", {"rax": 1.0, "flags": 2.0}),
+        # An address register waits for the load.
+        (ADD_LOAD, "add (%rax),%rax", "6.0c (flags 2.0c)", {"flags": 2.0}),
+    ],
+)
+def test_the_row_names_the_sources_that_wait_less(monkeypatch, record, line, text, named):
+    arch = next(iter(record.arch_details))
+    rec = _annotate_json(monkeypatch, record, line, arch)
+    assert rec["annotation"].partition(" cpi=")[0] == f"lat={text}"
+    assert rec.get("latency_operands") == named
+    assert _drop_rows(f"\tinsn   # mine   # {rec['annotation']}") == "\tinsn   # mine"
+
+
+def test_the_names_follow_each_line_of_a_cached_row(monkeypatch):
+    monkeypatch.setattr(annotate_mod, "identity_keys", lambda texts, *_, **__: ["k"] * len(texts))
+    monkeypatch.setattr(annotate_mod, "load_instruction_from_db", lambda *_: VPSLLQ_ADL)
+    lines = ["\tvpsllq %xmm1,%ymm2,%ymm3\n", "\tvpsllq %xmm1,%ymm4,%ymm3\n"]
+    opts = AnnotateOptions(arch="ADL-P", isa="x86", fmt="json", docs=False)
+    records = json.loads("".join(annotate_stream(lines, opts=opts, conn=_FakeConn())))
+    assert [rec["latency_operands"] for rec in records] == [{"ymm2": 1.0}, {"ymm4": 1.0}]
+
+
+def _on_archs(record, **pairs):
+    """*record* with one row per arch: ``{start_op: cycles}``, or a form latency."""
+    rows = {
+        arch: {
+            "measurement": {"TP_loop": "1"},
+            "latencies": [{"cycles": values}]
+            if isinstance(values, str)
+            else [{"start_op": s, "target_op": "1", "cycles": c} for s, c in values.items()],
+        }
+        for arch, values in pairs.items()
+    }
+    return replace(record, arch_details=rows)
+
+
+@pytest.mark.parametrize(
+    ("agg", "text"),
+    [
+        ("avg", "6.0c (ymm2 2.0c)"),
+        ("median", "6.0c (ymm2 2.0c)"),
+        ("best", "4.0c (ymm2 1.0c)"),
+        ("worst", "8.0c (ymm2 3.0c)"),
+    ],
+)
+def test_operand_values_use_the_mode_of_the_headline(monkeypatch, agg, text):
+    record = _on_archs(VPSLLQ_ADL, SKL={"2": "1", "3": "4"}, ICL={"2": "3", "3": "8"})
+    monkeypatch.setattr(annotate_mod, "lookup", lambda *_, **__: [record])
+    opts = AnnotateOptions(isa="x86", fmt="json", docs=False, agg=agg)
+    lines = ["\tvpsllq %xmm1,%ymm2,%ymm3\n"]
+    rec = json.loads("".join(annotate_stream(lines, opts=opts, conn=_FakeConn())))[0]
+    assert rec["annotation"].partition(" cpi=")[0] == f"lat={text}"
+
+
+@pytest.mark.parametrize(
+    ("record", "line", "text", "register"),
+    [
+        # One arch gives the form latency only: its operands are not known.
+        (
+            _on_archs(VPSLLQ_ADL, SKL={"2": "1", "3": "4"}, ZEN1="4"),
+            "vpsllq %xmm1,%ymm2,%ymm3",
+            "4.0c",
+            None,
+        ),
+        (
+            _on_archs(VADDPD_M256_ZEN4, SKL={"2": "3", "3": "11"}, ZEN4={"2": "5", "3": "13"}),
+            "vaddpd (%rax),%ymm1,%ymm0",
+            "12.0c (reg 4.0c)",
+            4.0,
+        ),
+        (
+            _on_archs(VADDPD_M256_ZEN4, SKL={"2": "3", "3": "11"}, ZEN1="11"),
+            "vaddpd (%rax),%ymm1,%ymm0",
+            "11.0c",
+            None,
+        ),
+    ],
+)
+def test_the_average_row_keeps_one_set_of_archs(monkeypatch, record, line, text, register):
+    monkeypatch.setattr(annotate_mod, "lookup", lambda *_, **__: [record])
+    opts = AnnotateOptions(isa="x86", fmt="json", docs=False)
+    rec = json.loads("".join(annotate_stream([f"\t{line}\n"], opts=opts, conn=_FakeConn())))[0]
+    assert rec["annotation"].partition(" cpi=")[0] == f"lat={text}"
+    assert rec.get("latency_register") == register
+    assert "latency_operands" not in rec
+
+
+def test_the_average_row_names_the_store_forward(monkeypatch):
+    monkeypatch.setattr(annotate_mod, "lookup", lambda *_, **__: [VMOVUPD_M256_ZEN4])
+    opts = AnnotateOptions(isa="x86", fmt="json", docs=False)
+    lines = ["\tvmovupd %ymm0,(%rax)\n"]
+    rec = json.loads("".join(annotate_stream(lines, opts=opts, conn=_FakeConn())))[0]
+    assert rec["annotation"].startswith("lat=11.0c (store forward) ")
+    assert rec["latency_store_forward"] is True
