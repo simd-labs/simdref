@@ -2366,7 +2366,7 @@ def doctor() -> None:
     table.add_column("", width=2)
     table.add_column("check", style="cyan", no_wrap=True)
     table.add_column("status")
-    table.add_column("detail", style="dim")
+    table.add_column("detail", style="dim", overflow="fold")
 
     # SQLite runtime (the required artifact)
     if not file_exists(SQLITE_PATH):

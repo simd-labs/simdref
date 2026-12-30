@@ -491,7 +491,8 @@ def latency_pairs(details: dict[str, Any], operands=None) -> list[dict[str, str]
     pairs: list[dict[str, str]] = []
     for latency in details.get("latencies") or []:
         value = _pair_value(latency)
-        if value is None:
+        # Only uops.info names the operands. The other sources give one latency for the form.
+        if value is None or "start_op" not in latency:
             continue
         pair = {
             "start": _operand_label(operands, latency.get("start_op", "")),

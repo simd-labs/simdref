@@ -115,9 +115,9 @@ class CliSurfaceTests(unittest.TestCase):
         self.assertIn("mask_policy agnostic", text)
 
     def test_operand_table_lists_flags_and_suppressed(self):
-        from simdref.display import print_operand_block
+        from simdref.display import render_instruction
 
-        out = self._capture(print_operand_block, _instruction("uops_instruction"))
+        out = self._capture(render_instruction, None, _instruction("uops_instruction"))
         self.assertIn("CF r/w", out)
         self.assertIn("suppressed", out)
 

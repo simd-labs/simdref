@@ -12,7 +12,11 @@ must agree on the picked values for the same fixture row.
 
 from __future__ import annotations
 
+import io
+import re
 import unittest
+
+from rich.console import Console
 
 from simdref.export import _web_measurements
 from simdref.models import InstructionRecord
@@ -100,11 +104,13 @@ class SurfaceParityTests(unittest.TestCase):
 
         app = SimdrefApp(initial_view="annotate")
         payload = app._build_instruction_payload(_instruction())
-        panels = [entry[1].renderable for entry in payload if entry[0] == "collapsible"]
+        panels = [entry[1] for entry in payload if entry[0] == "collapsible"]
         self.assertTrue(panels, "no perf panel in TUI payload")
-        table = panels[0]
-        headers = [c.header for c in table.columns]
-        row = {h: str(list(c._cells)[0]) for h, c in zip(headers, table.columns)}
+        console = Console(width=80, file=io.StringIO(), color_system=None)
+        console.print(panels[0])
+        lines = console.file.getvalue().splitlines()
+        headers, _, row = ([cell.strip() for cell in re.split("[┃│]", line)] for line in lines[2:5])
+        row = dict(zip(headers, row))
         self.assertEqual(row["LAT"], "7")
         self.assertEqual(row["CPI"], "0.50")
 

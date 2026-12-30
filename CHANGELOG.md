@@ -48,6 +48,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - TUI: a query or a record that contains `[/x]` does not end the program.
 - TUI: the Search tab keys do nothing on the Annotate tab, whose status line now counts Arm rows.
 - TUI: results and details stay visible at 40x15. The help screen fits 80x24 and names each action. "Expand all" also applies to the next entry.
+- The timing table is complete on an 80-column terminal, also in the TUI. Before, it cut core names, such as `neo…`, and the TUI showed no latency and no CPI for `vld1q_f32`. Where the columns do not fit, the table leaves out the ports, and a note says so.
+- The list of results, the links in the panels and the paths of `isa doctor` wrap. Before, an 80-column terminal cut them. The list shows the summary from 100 columns.
+- The panel "latency per operand pair" stands only at forms that have such a measurement. Before, each Arm and RISC-V form with a timing had one, with `(->)` as the pair.
 - LSP: hover and hints show the rows that `annotate` shows, also in Intel-syntax `.s` files, in the output of `gcc -g -S` and for each statement of `a; b`.
 - LSP: a form feed or U+2028 does not shift the hovered line, and hover near the end of a long file does not take seconds.
 - LSP: completion inserts the mnemonic, not the catalog key, and offers only PTX in `.ptx` files and x86 in `.asm` files.

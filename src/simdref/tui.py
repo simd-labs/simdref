@@ -28,7 +28,6 @@ def _profile_log(tag: str, elapsed_ms: float, **extras: object) -> None:
 from rich.console import Group
 from rich.panel import Panel
 from rich.syntax import Syntax
-from rich.table import Table
 from rich.text import Text
 
 try:
@@ -116,8 +115,6 @@ except ImportError:  # pragma: no cover - allows non-TUI test environments
 from simdref.display import (
     _CODE_SECTION_LANG,
     _EXPANDED_SECTIONS,
-    _MEASUREMENT_EXCLUDE_KEYS,
-    _MEASUREMENT_PREFERRED_ORDER,
     DEFAULT_ENABLED_ISAS,
     DEFAULT_SUBS,
     FAMILY_SUB_ORDER,
@@ -130,15 +127,15 @@ from simdref.display import (
     display_instruction_form,
     display_instruction_title,
     display_record_form,
-    display_uarch,
     doc_block_renderable,
     doc_group_title,
     doc_math_fields,
     doc_section_title,
     doc_source_links,
+    field_table,
     isa_family,
-    operand_flags_text,
-    perf_panel_border,
+    operand_panel,
+    perf_panel,
     perf_panel_title,
     provenance_lines,
     record_doc_sources,
@@ -146,9 +143,9 @@ from simdref.display import (
     isa_to_sub_isa,
     instruction_metadata_rows,
     metadata_and_link_rows,
+    latency_pair_panel,
     latency_pair_rows,
     measurement_rows,
-    uarch_sort_key,
 )
 from simdref.filters import arm_arch_visible, isa_clause
 from simdref.queries import linked_instruction_records
@@ -2162,7 +2159,7 @@ class SimdrefApp(App):
     ) -> list[tuple]:
         payload: list[tuple] = []
         sources = record_doc_sources(intrinsic)
-        meta = Table(show_header=False, box=None)
+        meta = field_table()
         add_literal_row(meta, "signature", intrinsic.signature or "-")
         add_literal_row(meta, "header", intrinsic.header or "-")
         add_literal_row(meta, "isa", ", ".join(intrinsic.isa) or "-")
@@ -2257,7 +2254,7 @@ class SimdrefApp(App):
     ) -> list[tuple]:
         payload: list[tuple] = []
         sources = record_doc_sources(item)
-        meta = Table(show_header=False, box=None)
+        meta = field_table()
         add_literal_row(meta, "mnemonic", item.mnemonic)
         add_literal_row(meta, "form", display_record_form(item))
         add_literal_row(meta, "isa", display_isa(item.isa))
@@ -2289,90 +2286,22 @@ class SimdrefApp(App):
 
     def _append_operand_section(self, payload: list[tuple], item: InstructionRecord) -> None:
         # Design D: the operands entry renders only when the row has data.
-        if not item.operand_details:
-            return
-        table = Table(header_style="bold blue")
-        table.add_column("idx", width=4)
-        table.add_column("rw", width=4)
-        table.add_column("type", width=8)
-        table.add_column("width", width=6)
-        table.add_column("xtype", width=8)
-        table.add_column("name", width=10)
-        table.add_column("flags")
-        for operand in item.operand_details:
-            rw = "".join(flag for flag in ("r", "w") if operand.get(flag) == "1")
-            add_literal_row(
-                table,
-                operand.get("idx", "-"),
-                rw or "-",
-                operand.get("type", "-"),
-                operand.get("width", "-"),
-                operand.get("xtype", "-"),
-                operand.get("name", "-"),
-                operand_flags_text(operand) or "-",
-            )
-        payload.append(("static", Panel(table, title="operands", border_style="blue")))
+        if item.operand_details:
+            payload.append(("static", operand_panel(item)))
 
     def _append_perf_sections(self, payload: list[tuple], item: InstructionRecord) -> None:
         # Design D: the perf entries render only when measurements exist.
-        rows = measurement_rows(item)
-        if not rows:
-            return
-        label_map = {
-            "uarch": "microarch",
-            "source_tool": "src",
-            "latency": "LAT",
-            "TP_loop": "CPI",
-            "TP_unrolled": "CPI unroll",
-            "TP_ports": "CPI ports",
-            "TP": "CPI",
-            "kind": "op",
-        }
-        for kind, group in split_perf_rows(rows):
+        for kind, group in split_perf_rows(measurement_rows(item)):
             if kind not in self._enabled_perf_kinds:
                 continue
-            columns = [
-                k
-                for k in _MEASUREMENT_PREFERRED_ORDER
-                if k not in _MEASUREMENT_EXCLUDE_KEYS and any(k in row for row in group)
-            ]
-            if not columns:
-                continue
-            border = perf_panel_border(kind)
-            table = Table(header_style=f"bold {border}", expand=True)
-            for col in columns:
-                table.add_column(label_map.get(col, col), no_wrap=(col in ("uarch", "ports")))
-            for row in sorted(group, key=lambda r: uarch_sort_key(r.get("uarch", ""))):
-                cells = []
-                for col in columns:
-                    val = row.get(col, "-")
-                    cells.append(display_uarch(str(val)) if col == "uarch" else str(val))
-                add_literal_row(table, *cells)
-            panel = Panel(table, title=perf_panel_title(kind), border_style=border)
-            payload.append(("collapsible", panel, perf_panel_title(kind), False))
+            payload.append(("collapsible", perf_panel(group, kind), perf_panel_title(kind), False))
             for line in provenance_lines(group):
                 payload.append(("static_markup", Text(f"  {line}", style="dim")))
-        self._append_latency_pair_sections(payload, item)
-
-    def _append_latency_pair_sections(self, payload: list[tuple], item: InstructionRecord) -> None:
-        """Per-operand-pair latency under the perf tables, one panel per kind.
-
-        Pairs come from latency_pair_rows, so a record without pair data
-        adds no panel and no empty label.
-        """
-        label_map = {"uarch": "microarch", "latency_pairs": "LAT per pair"}
+        # One panel per kind. A record without pair data adds no panel and no empty label.
         for kind, group in split_perf_rows(latency_pair_rows(item)):
-            if kind not in self._enabled_perf_kinds:
-                continue
-            title = f"latency per operand pair ({kind})"
-            border = perf_panel_border(kind)
-            table = Table(header_style=f"bold {border}", expand=True)
-            for col in ("uarch", "latency_pairs"):
-                table.add_column(label_map[col], no_wrap=(col == "uarch"))
-            for row in sorted(group, key=lambda r: uarch_sort_key(r.get("uarch", ""))):
-                add_literal_row(table, display_uarch(str(row["uarch"])), row["latency_pairs"])
-            panel = Panel(table, title=title, border_style=border)
-            payload.append(("collapsible", panel, title, False))
+            if kind in self._enabled_perf_kinds:
+                panel = latency_pair_panel(group, kind)
+                payload.append(("collapsible", panel, panel.title, False))
 
     def _append_doc_sources(self, payload: list[tuple], doc_sources: list[dict]) -> None:
         """Render the ordered C.1 doc groups in the design D order.

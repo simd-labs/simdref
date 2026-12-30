@@ -18,9 +18,12 @@ tests/fixtures/b1/latency_pairs.json:
 
 from __future__ import annotations
 
+import io
 import json
 import unittest
 from pathlib import Path
+
+from rich.console import Console
 
 from simdref.export import _web_measurements
 from simdref.models import InstructionRecord
@@ -70,6 +73,10 @@ class LatencyPairHelperTests(unittest.TestCase):
         text = latency_pair_text(_fixture()["arch_details"]["SNB"], _fixture()["operand_details"])
         self.assertEqual(text, EXPECTED_TEXT)
 
+    def test_an_entry_without_operands_is_no_pair(self):
+        # llvm-mca and the vendor guides give one latency for the form.
+        self.assertEqual(latency_pairs({"latencies": [{"cycles": "2"}]}), [])
+
     def test_missing_pairs_return_empty(self):
         self.assertEqual(latency_pairs({}), [])
         self.assertEqual(latency_pair_text({}, []), "")
@@ -117,13 +124,9 @@ class TuiSurfaceTests(unittest.TestCase):
         payload = app._build_instruction_payload(item)
         for entry in payload:
             if entry[0] == "collapsible" and "operand pair" in entry[2]:
-                renderable = entry[1].renderable
-                rows = []
-                for col_idx in range(len(renderable.columns)):
-                    rows.append(
-                        " | ".join(str(cell) for cell in renderable.columns[col_idx]._cells)
-                    )
-                return entry[2] + "\n" + "\n".join(rows)
+                console = Console(width=80, file=io.StringIO(), color_system=None)
+                console.print(entry[1])
+                return " ".join(console.file.getvalue().replace("│", " ").split())
         return ""
 
     def test_tui_detail_page_shows_pair_panel(self):
@@ -144,6 +147,15 @@ class LspSurfaceTests(unittest.TestCase):
 
         markdown = instruction_markdown(_instruction())
         self.assertIn(f"(SNB).** {EXPECTED_TEXT}", markdown)
+
+    def test_hover_takes_a_core_with_pairs_when_the_best_core_has_none(self):
+        from simdref.display import instruction_markdown
+
+        record = _instruction()
+        record.arch_details["neoverse-n1"] = {"latencies": [{"cycles": "1"}]}
+        markdown = instruction_markdown(record)
+        self.assertIn(f"(SNB).** {EXPECTED_TEXT}", markdown)
+        self.assertNotIn("(neoverse-n1).**", markdown)
 
     def test_hover_without_pairs_has_no_pair_line(self):
         from simdref.display import instruction_markdown

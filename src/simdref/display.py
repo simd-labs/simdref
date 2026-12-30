@@ -12,7 +12,7 @@ import json
 import urllib.parse
 from typing import TYPE_CHECKING
 
-from rich.console import Console
+from rich.console import Console, ConsoleOptions, RenderResult
 from rich.panel import Panel
 from rich.rule import Rule
 from rich.table import Table
@@ -264,80 +264,59 @@ def display_uarch(name: str, mode: str | None = None) -> str:
     return name
 
 
-def _uarch_display_mode_for_table(
-    rows: list[dict], columns: list[str], label_map: dict[str, str]
-) -> str:
-    if "uarch" not in columns:
-        return "short"
-    available = console.size.width - 8
-    sample_rows = rows[:64]
+def _uarch_display_mode_for_table(rows: list[dict], columns: list[str], width: int) -> str:
+    available = width - 4
     for column in columns:
         if column == "uarch":
             continue
-        header = label_map.get(column, column)
-        max_cell = max((len(str(row.get(column, "-"))) for row in sample_rows), default=1)
+        header = _GENERIC_TABLE_LABEL_MAP.get(column, column)
+        max_cell = max(len(str(row.get(column, "-"))) for row in rows)
         available -= min(max(len(header), max_cell), 22) + 3
-    uarch_names = [str(row.get("uarch", "-")) for row in sample_rows]
-    full_needed = max((len(display_uarch(name, mode="full")) for name in uarch_names), default=0)
-    year_needed = max((len(display_uarch(name, mode="year")) for name in uarch_names), default=0)
-    if available >= full_needed + 2:
-        return "full"
-    if available >= year_needed + 2:
-        return "year"
+    for mode in ("full", "year"):
+        if available >= max(len(display_uarch(str(row["uarch"]), mode=mode)) for row in rows) + 2:
+            return mode
     return "short"
 
 
 def _column_width_budget(
-    rows: list[dict], columns: list[str], label_map: dict[str, str], uarch_mode: str
+    rows: list[dict], columns: list[str], uarch_mode: str, width: int
 ) -> dict[str, int]:
-    """Compute column widths that fit the terminal, shrinking least important first."""
-    sample_rows = rows[:64]
+    """Compute column widths that fit *width*.
+
+    A core name is never cut: ``cor…`` names no core. The headers wrap first,
+    then the ports shrink. When that does not fit, the result leaves out the
+    ports, then the source of a value.
+    """
     desired: dict[str, int] = {}
     minimum: dict[str, int] = {}
     for column in columns:
-        header = label_map.get(column, column)
+        header = _GENERIC_TABLE_LABEL_MAP.get(column, column)
+        cells = [str(row.get(column, "-")) for row in rows]
         if column == "uarch":
-            values = [
-                display_uarch(str(row.get("uarch", "-")), mode=uarch_mode) for row in sample_rows
-            ]
-            desired[column] = max([len(header), *[len(v) for v in values]] or [len(header)])
-            minimum[column] = 5
+            cells = [display_uarch(cell, mode=uarch_mode) for cell in cells]
+            desired[column] = minimum[column] = max(map(len, [header, *cells]))
             continue
-        values = [str(row.get(column, "-")) for row in sample_rows]
-        widest = max([len(header), *[len(v) for v in values]] or [len(header)])
-        desired[column] = min(widest, 34 if column == "ports" else 22)
-        if column == "ports":
-            minimum[column] = 10
-        elif column.startswith("TP") or column.startswith("cycle/") or column == "latency":
-            minimum[column] = 8
-        elif column == "uops":
-            minimum[column] = 4
-        else:
-            minimum[column] = min(max(len(header), 4), 10)
+        ports = column == "ports"
+        desired[column] = min(34 if ports else 22, max(map(len, [header, *cells])))
+        minimum[column] = min(10 if ports else 12, max(map(len, [*header.split(), *cells])))
 
-    separator_cost = max(0, (len(columns) - 1) * 3)
-    available = max(40, console.size.width - 8 - separator_cost)
-    current = sum(desired.values())
-    if current <= available:
-        return desired
+    # Each column has a border and two spaces of padding, the table one more border.
+    for optional in (
+        ("ports", "ports_source"),
+        ("uops_source",),
+        ("cpi_source",),
+        ("latency_source",),
+    ):
+        if sum(minimum[column] + 3 for column in desired) + 1 > width:
+            desired = {c: size for c, size in desired.items() if c not in optional}
 
     widths = dict(desired)
-    shrink_order = ["ports", "TP_unrolled", "TP_loop", "TP_ports", "TP", "latency", "uarch", "uops"]
-    shrink_order += [c for c in columns if c not in shrink_order]
-    deficit = current - available
-    while deficit > 0:
-        changed = False
-        for column in shrink_order:
-            if column not in widths:
-                continue
-            if widths[column] > minimum[column]:
-                widths[column] -= 1
-                deficit -= 1
-                changed = True
-                if deficit <= 0:
-                    break
-        if not changed:
-            break
+    deficit = sum(size + 3 for size in widths.values()) + 1 - width
+    for column in [*(c for c in widths if c != "ports"), "ports"]:
+        if column in widths and deficit > 0:
+            cut = min(deficit, widths[column] - minimum[column])
+            widths[column] -= cut
+            deficit -= cut
     return widths
 
 
@@ -611,22 +590,16 @@ def instruction_markdown(item, conn=None) -> str:
 def _latency_pair_hover_lines(item) -> list[str]:
     """One short hover line with the latency of each operand pair.
 
-    Uses the core that supplied the best displayed latency; when no core
-    has a latency value, uses the first core that carries pair data. A
-    record without pair data adds no line at all.
+    Uses the core that supplied the best displayed latency; when that core
+    has no pair data, uses the first core that has. A record without pair
+    data adds no line at all.
     """
-    core = best_latency_labeled(item.arch_details, operands=item.operand_details).core
-    if not core:
-        for candidate, candidate_details in item.arch_details.items():
-            if latency_pair_text(candidate_details, item.operand_details):
-                core = candidate
-                break
-        else:
-            return []
-    text = latency_pair_text(item.arch_details[core], item.operand_details)
-    if not text:
-        return []
-    return [f"**lat pairs ({core}).** {text}"]
+    best = best_latency_labeled(item.arch_details, operands=item.operand_details).core
+    for core in (best, *item.arch_details):
+        text = latency_pair_text(item.arch_details.get(core, {}), item.operand_details)
+        if text:
+            return [f"**lat pairs ({core}).** {text}"]
+    return []
 
 
 _MD_MARKDOWN_CHARS = frozenset("\\`*_[]<>|#~")
@@ -675,9 +648,7 @@ def _perf_markdown_lines(rows: list[dict]) -> list[str]:
     for kind, group in split_perf_rows(rows):
         group = [row for row in group if row]
         columns = [
-            column
-            for column in _MEASUREMENT_PREFERRED_ORDER
-            if column not in _MEASUREMENT_EXCLUDE_KEYS and any(column in row for row in group)
+            column for column in _MEASUREMENT_PREFERRED_ORDER if any(column in row for row in group)
         ]
         if not columns:
             continue
@@ -897,51 +868,58 @@ def add_literal_row(table: Table, *cells: object) -> None:
     table.add_row(*(Text(str(cell)) for cell in cells))
 
 
-def print_generic_table(
-    rows: list[dict],
-    title: str,
-    preferred_order: list[str] | None = None,
-    border_style: str = "green",
-    exclude_keys: set[str] | None = None,
-    include_extras: bool = True,
-) -> None:
-    """Render a performance data table inside a Rich Panel."""
-    if not rows:
-        return
-    preferred_order = preferred_order or []
-    exclude_keys = exclude_keys or set()
-    keys = [k for k in preferred_order if any(k in row for row in rows)]
-    extras = (
-        sorted({k for row in rows for k in row if k not in keys and k not in exclude_keys})
-        if include_extras
-        else []
-    )
-    columns = keys + extras
-    table = Table(header_style=f"bold {border_style}", expand=True)
-    uarch_mode = _uarch_display_mode_for_table(rows, columns, _GENERIC_TABLE_LABEL_MAP)
-    widths = _column_width_budget(rows, columns, _GENERIC_TABLE_LABEL_MAP, uarch_mode)
-    for column in columns:
-        label = _GENERIC_TABLE_LABEL_MAP.get(column, column)
-        if column == "uarch":
-            table.add_column(label, no_wrap=True, width=widths[column])
-        elif column == "ports":
-            table.add_column(label, no_wrap=True, width=widths[column], overflow="ellipsis")
-        else:
-            table.add_column(label, width=widths[column], overflow="fold")
+def field_table() -> Table:
+    """A label and a value per row. A long link or name wraps and is never cut."""
+    table = Table(show_header=False, box=None)
+    table.add_column()
+    table.add_column(overflow="fold")
+    return table
 
-    def row_sort(row: dict):
-        return uarch_sort_key(row.get("uarch", "")) if "uarch" in row else ("",)
 
-    for row in sorted(rows, key=row_sort):
-        rendered = []
-        for column in columns:
-            value = row.get(column, "-")
-            if column == "uarch":
-                rendered.append(display_uarch(str(value), mode=uarch_mode))
-            else:
-                rendered.append(str(value))
-        add_literal_row(table, *rendered)
-    console.print(Panel(table, title=title, border_style=border_style))
+class PerfTable:
+    """One row per core, with the columns that fit the width at render time.
+
+    The TUI builds its panels before it knows the width and keeps them through
+    a resize.
+    """
+
+    def __init__(self, rows: list[dict], columns: list[str], border_style: str) -> None:
+        self.rows = sorted(rows, key=lambda row: uarch_sort_key(row["uarch"]))
+        self.columns = [column for column in columns if any(column in row for row in rows)]
+        self.border_style = border_style
+
+    def __rich_console__(self, console: Console, options: ConsoleOptions) -> RenderResult:
+        uarch_mode = _uarch_display_mode_for_table(self.rows, self.columns, options.max_width)
+        widths = _column_width_budget(self.rows, self.columns, uarch_mode, options.max_width)
+        table = Table(header_style=f"bold {self.border_style}", expand=True)
+        for column, width in widths.items():
+            table.add_column(
+                _GENERIC_TABLE_LABEL_MAP.get(column, column),
+                no_wrap=column in ("uarch", "ports"),
+                width=width,
+                overflow="ellipsis" if column == "ports" else "fold",
+            )
+        for row in self.rows:
+            cells = {**row, "uarch": display_uarch(row["uarch"], mode=uarch_mode)}
+            add_literal_row(table, *(cells.get(column, "-") for column in widths))
+        yield table
+        hidden = [_GENERIC_TABLE_LABEL_MAP.get(c, c) for c in self.columns if c not in widths]
+        if hidden:
+            yield Text(f"hidden, the terminal is too narrow: {', '.join(hidden)}", style="dim")
+
+
+def perf_panel(rows: list[dict], kind: str) -> Panel:
+    """The timings of one source kind (measured or modeled)."""
+    border = perf_panel_border(kind)
+    table = PerfTable(rows, _MEASUREMENT_PREFERRED_ORDER, border)
+    return Panel(table, title=perf_panel_title(kind), border_style=border)
+
+
+def latency_pair_panel(rows: list[dict], kind: str) -> Panel:
+    """The latency per operand pair of one source kind."""
+    border = perf_panel_border(kind)
+    table = PerfTable(rows, ["uarch", "latency_pairs"], border)
+    return Panel(table, title=f"latency per operand pair ({kind})", border_style=border)
 
 
 def provenance_lines(rows: list[dict]) -> list[str]:
@@ -973,14 +951,7 @@ def print_perf_tables(rows: list[dict]) -> None:
     inside the table itself, since the panel header already names it.
     """
     for kind, group in split_perf_rows(rows):
-        print_generic_table(
-            group,
-            perf_panel_title(kind),
-            preferred_order=_MEASUREMENT_PREFERRED_ORDER,
-            border_style=perf_panel_border(kind),
-            exclude_keys=_MEASUREMENT_EXCLUDE_KEYS,
-            include_extras=False,
-        )
+        console.print(perf_panel(group, kind))
         for line in provenance_lines(group):
             # soft_wrap keeps the citation url in one piece for copying.
             console.print(console.highlighter(Text(f"  {line}", style="dim")), soft_wrap=True)
@@ -1015,20 +986,11 @@ def print_latency_pair_tables(item) -> None:
     upper-bound mark and the same-register latency when the row has it.
     """
     for kind, group in split_perf_rows(latency_pair_rows(item)):
-        print_generic_table(
-            group,
-            f"latency per operand pair ({kind})",
-            preferred_order=["uarch", "latency_pairs"],
-            border_style=perf_panel_border(kind),
-            exclude_keys={"source"},
-            include_extras=False,
-        )
+        console.print(latency_pair_panel(group, kind))
 
 
-def print_operand_block(item) -> None:
-    """Render an operand details table."""
-    if not item.operand_details:
-        return
+def operand_panel(item) -> Panel:
+    """The operand details of an instruction form."""
     table = Table(header_style="bold blue")
     table.add_column("idx", width=4)
     table.add_column("rw", width=4)
@@ -1036,7 +998,7 @@ def print_operand_block(item) -> None:
     table.add_column("width", width=6)
     table.add_column("xtype", width=8)
     table.add_column("name", width=10)
-    table.add_column("flags")
+    table.add_column("flags", overflow="fold")
     for operand in item.operand_details:
         rw = "".join(flag for flag in ("r", "w") if operand.get(flag) == "1")
         add_literal_row(
@@ -1049,7 +1011,7 @@ def print_operand_block(item) -> None:
             operand.get("name", "-"),
             operand_flags_text(operand) or "-",
         )
-    console.print(Panel(table, title="operands", border_style="blue"))
+    return Panel(table, title="operands", border_style="blue")
 
 
 def print_mapping(kind, catalog, item, conn=None) -> None:
@@ -1089,10 +1051,10 @@ def print_mapping(kind, catalog, item, conn=None) -> None:
     if not rows:
         return
     table = Table(header_style="bold cyan")
-    table.add_column(kind, style="cyan")
+    table.add_column(kind, style="cyan", overflow="fold")
     table.add_column("arch", width=6)
-    table.add_column("summary")
-    table.add_column("isa", width=12)
+    table.add_column("summary", overflow="fold")
+    table.add_column("isa", width=12, overflow="fold")
     for row in rows:
         add_literal_row(table, *row)
     console.print(table)
@@ -1112,19 +1074,10 @@ _MEASUREMENT_PREFERRED_ORDER = [
     "ports_source",
     "kind",
 ]
-_MEASUREMENT_EXCLUDE_KEYS = {
-    "uops_retire_slots",
-    "uops_MITE",
-    "uops_MS",
-    "macro_fusible",
-    "source",
-    "source_version",
-    "citation_url",
-}
 
 
 def print_instruction_metadata(item) -> None:
-    table = Table(show_header=False, box=None)
+    table = field_table()
     for key, value in instruction_metadata_rows(item):
         add_literal_row(table, key, value)
     console.print(Panel(table, title="instruction metadata", border_style="magenta"))
@@ -1494,7 +1447,7 @@ def _print_section(title: str, body: str, expand: bool = True, math: bool = Fals
 
 def render_intrinsic(catalog, item, conn=None, short: bool = False, full: bool = False) -> None:
     """Render full intrinsic detail view to the terminal."""
-    table = Table(show_header=False, box=None)
+    table = field_table()
     add_literal_row(table, "signature", item.signature or "-")
     add_literal_row(table, "header", item.header or "-")
     sources = record_doc_sources(item)
@@ -1548,7 +1501,8 @@ def render_intrinsic(catalog, item, conn=None, short: bool = False, full: bool =
                 style="magenta",
             )
         )
-        print_operand_block(primary)
+        if primary.operand_details:
+            console.print(operand_panel(primary))
         print_perf_tables(measurement_rows(primary))
         print_latency_pair_tables(primary)
 
@@ -1559,7 +1513,7 @@ def render_instruction_sections(
     """Render instruction detail with optional title panel."""
     sources = record_doc_sources(item)
     if include_title:
-        table = Table(show_header=False, box=None)
+        table = field_table()
         add_literal_row(table, "mnemonic", item.mnemonic)
         add_literal_row(table, "form", display_record_form(item))
         add_literal_row(table, "architecture", display_architecture(item.architecture))
@@ -1582,7 +1536,8 @@ def render_instruction_sections(
         print_description_sections(item.description, full=full)
     console.print(Rule("instruction to intrinsic mapping", style="cyan"))
     print_mapping("intrinsic", catalog, item, conn=conn)
-    print_operand_block(item)
+    if item.operand_details:
+        console.print(operand_panel(item))
     print_perf_tables(measurement_rows(item))
     print_latency_pair_tables(item)
 
@@ -1602,13 +1557,17 @@ def render_search_results(
     Each element in *results* is ``(SearchResult, arch_str, isa_str, lat, cpi)``.
     """
     table = Table(show_header=True, header_style="bold cyan", expand=True)
-    table.add_column("#", width=3, style="cyan")
-    table.add_column("query", width=30, no_wrap=True, overflow="ellipsis")
-    table.add_column("Arch", width=6)
-    table.add_column("ISA", width=14)
-    table.add_column("lat", width=5)
-    table.add_column("cpi", width=5)
-    table.add_column("summary", min_width=18, overflow="fold")
+    table.add_column("#", style="cyan", no_wrap=True)
+    # The name wraps and is never cut: the user types it in the next command.
+    table.add_column("query", overflow="fold")
+    table.add_column("Arch", no_wrap=True)
+    table.add_column("ISA", max_width=14, overflow="fold")
+    table.add_column("lat", no_wrap=True)
+    table.add_column("cpi", no_wrap=True)
+    wide = console.size.width >= 100
+    if wide:
+        table.add_column("summary", overflow="fold")
     for index, (result, arch, isa, lat, cpi) in enumerate(results, start=1):
-        add_literal_row(table, index, result.title, arch, isa, lat, cpi, result.subtitle)
+        summary = [result.subtitle] if wide else []
+        add_literal_row(table, index, result.title, arch, isa, lat, cpi, *summary)
     console.print(table)
