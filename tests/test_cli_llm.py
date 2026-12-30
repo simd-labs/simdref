@@ -294,6 +294,13 @@ class LlmFilterTests(unittest.TestCase):
                 instruction("XMM", {"SKL": _slot("measured", "3"), "ZEN4": _slot("modeled", "4")}),
                 instruction("YMM", {}),
                 instruction("D0", {"SKL": _slot("modeled", "2")}, "MAXX", "arm", "NEON"),
+                instruction("Rel8", {"SKL": _slot("measured", "1")}, "JZ", isa="I86"),
+                instruction("M8", {}, "SETZ", isa="I386"),
+                instruction("W0", {}, "SETE", "arm", "A64"),
+                instruction("X1", {}, "SETZ", "riscv", "I"),
+                instruction("I8", {"ZEN4": _slot("measured", "1")}, "INT", isa="I86"),
+                instruction("K1", {}, "FBLD", isa="AVX512F"),
+                instruction("M80", {}, "FBLD", isa="X87"),
             ],
             sources=[],
             generated_at="2026-01-01T00:00:00+00:00",
@@ -340,6 +347,26 @@ class LlmFilterTests(unittest.TestCase):
         other = lambda lines, isa, conn: ["x86:ADDX (XMM)"]  # noqa: E731
         with unittest.mock.patch("simdref.lsp.identity_keys", other):
             self.assertEqual(self.names("addx"), ["ADDX (XMM)", "ADDX (YMM)"])
+
+    def test_each_name_of_an_x86_condition_finds_the_instruction(self):
+        self.assertEqual(self.names("je"), ["JZ (Rel8)"])
+        self.assertEqual(self.names("JE"), ["JZ (Rel8)"])
+        self.assertEqual(self.names("jz"), ["JZ (Rel8)"])
+        self.assertEqual(self.names("jne"), [])
+
+    def test_a_condition_name_keeps_the_arm_instruction_and_adds_x86_only(self):
+        self.assertEqual(self.names("sete"), ["SETE (W0)", "SETZ (M8)"])
+
+    def test_a_base_form_stays_on_a_core_without_a_time_for_it(self):
+        self.assertEqual(self.names("int", arch="SKL"), ["INT (I8)"])
+        self.assertEqual(self.names("int", arch="SKL", source_kind="measured"), [])
+        self.assertEqual(self.names("ADDX (YMM)", arch="SKL"), [])
+
+    def test_a_search_gives_untimed_rows_only_when_no_row_has_a_time(self):
+        self.assertEqual(self.names("add fbld", arch="SKL", limit=1), ["FBLD (M80)"])
+        self.assertEqual(self.names("add fbld", arch="SKL", source_kind="measured"), [])
+        self.assertEqual(self.names("add fbld", arch="SKL", isa=["AVX"]), [])
+        self.assertEqual(self.names("add fbld", arch="neoverse-v2"), [])
 
     def test_an_intrinsic_does_not_hide_the_instruction_of_the_same_name(self):
         self.assertEqual(self.names("maxx"), ["maxx"])

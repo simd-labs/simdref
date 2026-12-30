@@ -20,6 +20,7 @@ import time
 from contextlib import contextmanager
 from contextlib import nullcontext as _nullcontext
 from dataclasses import asdict
+from functools import partial
 from pathlib import Path
 
 from msgpack.exceptions import UnpackException as _MsgpackUnpackException
@@ -1870,17 +1871,41 @@ def _llm_catalog_meta(conn) -> dict:
     }
 
 
+# Each x86 core of the catalog has these ISAs, also where no source has timed the form.
+_ISAS_OF_EVERY_X86_CORE = frozenset(
+    "I86 I186 I286PROTECTED I286REAL I386 I486 I486REAL PENTIUMREAL PENTIUMMMX PPRO X87 FCMOV"
+    " FCOMI CMOV FAT_NOP PAUSE LONGMODE LAHF CMPXCHG16B FXSAVE FXSAVE64 CLFSH RDPMC SSE"
+    " SSEMXCSR SSE_PREFETCH SSE2 SSE2MMX SSE3 SSE3X87 SSSE3 SSSE3MMX".split()
+)
+
+
+def _runs_untimed(isa: list[str], arch: str) -> bool:
+    """True when *arch* certainly runs a form of *isa* that has no timing for it."""
+    from simdref.perf_sources.cores import core_architecture
+
+    return (
+        bool(isa) and core_architecture(arch) == "x86" and _ISAS_OF_EVERY_X86_CORE.issuperset(isa)
+    )
+
+
 def _pin_arch(records: list[dict], arch: str) -> list[dict]:
     """Restrict every record's ``timing`` map to *arch* and re-key ``lat``/``cpi``.
 
     Records whose ``timing`` map has no entry for *arch* are dropped: the
     upstream perf sources list only the cores that can execute a form, so
-    an absent core means that core cannot run it.
+    an absent core means that core cannot run it. A form of an ISA that each
+    x86 core has stays, with no numbers.
     """
     pinned: list[dict] = []
     for rec in records:
         entry = (rec.get("timing") or {}).get(arch)
         if entry is None:
+            if _runs_untimed(rec.get("isa") or [], arch):
+                rec = {**rec, "timing": {}, "arch": arch, "lat": "-", "cpi": "-"}
+                rec["source_kinds"] = []
+                if rec.get("branch_cost") == perf.BRANCH_RANGE:
+                    del rec["branch_cost"]  # it names the ends of a range of numbers
+                pinned.append(rec)
             continue
         rec = dict(rec)
         rec["timing"] = {arch: entry}
@@ -2008,13 +2033,13 @@ def _build_llm_payload(
             for core, details in item.arch_details.items()
         ) and bool(finish([record]))
 
-    results, intrinsic_map, instruction_map = _search_runtime(
-        conn,
-        query_str,
-        limit=limit,
-        families=state.enabled_families,
-        keep=keep,
-    )
+    search = partial(_search_runtime, conn, query_str, limit=limit, families=state.enabled_families)
+    results, intrinsic_map, instruction_map = search(keep=keep)
+    if arch and not results:
+        # No row has a time for the core: give those that it runs all the same.
+        results, intrinsic_map, instruction_map = search(
+            keep=lambda record: _runs_untimed(record.isa, arch)
+        )
     return {
         "query": query_str,
         "mode": "search",

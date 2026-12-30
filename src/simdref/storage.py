@@ -723,12 +723,47 @@ def load_instruction_from_db(conn: sqlite3.Connection, key: str) -> InstructionR
     return InstructionRecord.from_dict(_unpack_payload(row["payload"]))
 
 
+# The other names of an x86 condition, and the one that the catalog has.
+_X86_CONDITIONS = {
+    "c": "b",
+    "nae": "b",
+    "nc": "nb",
+    "ae": "nb",
+    "e": "z",
+    "ne": "nz",
+    "na": "be",
+    "a": "nbe",
+    "pe": "p",
+    "po": "np",
+    "nge": "l",
+    "ge": "nl",
+    "ng": "le",
+    "g": "nle",
+}
+_X86_CONDITIONAL = ("j", "cmov", "set", "setzu", "cfcmov", "ccmp", "ctest")
+
+
+def _x86_condition_name(mnemonic: str) -> str:
+    """The catalog name of an x86 conditional mnemonic: jz for je. "" for each other name."""
+    name = mnemonic.casefold()
+    for stem in _X86_CONDITIONAL:
+        condition = _X86_CONDITIONS.get(name.removeprefix(stem))
+        if condition and name.startswith(stem):
+            return stem + condition
+    return ""
+
+
 def load_instructions_by_mnemonic_from_db(
     conn: sqlite3.Connection, mnemonic: str
 ) -> list[InstructionRecord]:
     rows = conn.execute(
-        "SELECT payload FROM instructions_data WHERE mnemonic = ? ORDER BY architecture, key",
-        (mnemonic,),
+        """
+        SELECT payload
+        FROM instructions_data
+        WHERE mnemonic = ? OR (mnemonic = ? AND architecture = 'x86')
+        ORDER BY architecture, key
+        """,
+        (mnemonic, _x86_condition_name(mnemonic)),
     ).fetchall()
     return [InstructionRecord.from_dict(_unpack_payload(row["payload"])) for row in rows]
 

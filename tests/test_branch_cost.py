@@ -255,6 +255,7 @@ def test_a_model_number_assumes_a_right_prediction(monkeypatch, architecture, mn
     ("architecture", "mnemonic", "metadata"),
     [
         ("arm", "SVC", {"group": "exception"}),
+        ("arm", "UDF", {"group": "perm_undef"}),
         ("riscv", "ecall", {}),
         ("riscv", "c.ebreak", {}),
         ("x86", "SYSCALL", {"category": "SYSCALL"}),
@@ -350,6 +351,14 @@ def test_a_pinned_core_without_a_number_has_the_label(built):
         (pinned,) = cli._pin_arch([cli._llm_instruction_payload(built[form])], "SKL")
         assert (pinned["lat"], pinned["cpi"]) == ("-", "-")
         assert pinned["branch_cost"] == "depends on the target"
+
+
+def test_a_trap_keeps_its_label_on_a_core_without_a_time_for_it():
+    record = _record("x86", "INT3", {"ZEN4": (None, "100", "uops.info")}, category="INTERRUPT")
+    record.isa = ["I86"]
+    (pinned,) = cli._pin_arch([cli._llm_instruction_payload(record)], "SKL")
+    assert (pinned["cpi"], pinned["timing"]) == ("-", {})
+    assert pinned["branch_cost"] == "depends on the handler"
 
 
 def test_a_pinned_core_has_its_own_label():

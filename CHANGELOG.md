@@ -20,6 +20,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `annotate` reads the Arm `movi v0.16b, 0xfffffffffffffffb` of gcc as `0xfb`. It also has a text for the x86 `ffreep`. Before, both showed `??`.
 - 689 timings of the Neoverse cores show the value of the Arm guide where one guide group fits the form. Before, the LLVM model won: scalar `ssra` on `neoverse-n1` showed 2 cycles, and the guide has 4. Where the guide leaves a doubt, the LLVM value stays.
 - 125 Neoverse timings had the label of a guide group for other registers, such as an `ASIMD` group on an SVE form. They have the same value and the label `llvm-mca` now.
+- `isa llm query` finds an x86 conditional instruction by each of its names: `je`, `cmovae`, `setge`. The catalog has one name for each condition, such as `jz`, so the others gave no result.
+- `isa llm query int3 --arch skylake` gives the row with `-` for the numbers. Before, a base instruction with no timing on the core gave an empty list, as if the core did not have it. A search by text also gives such rows, but only when no row has a time.
+- The Arm `udf` shows `depends on the handler`, as `brk` and `svc` do.
 
 ## [0.0.23], 2026-12-30
 

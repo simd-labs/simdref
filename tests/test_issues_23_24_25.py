@@ -204,6 +204,40 @@ def test_pin_arch_rekeys_the_scalars_and_drops_unrunnable_forms():
     assert set(records[0]["timing"]) == {"SKX", "ZEN2"}
 
 
+@pytest.mark.parametrize(
+    ("isa", "arch", "kept"),
+    [
+        (["I86"], "SKL", True),
+        (["X87", "PPRO"], "SKL", True),
+        (["I86"], "neoverse-v2", False),
+        (["AVX512F_128"], "SKL", False),
+        (["SSE2", "FMA4"], "SKL", False),
+        ([], "SKL", False),
+    ],
+)
+def test_pin_arch_keeps_a_base_form_that_no_source_has_timed(isa, arch, kept):
+    record = {
+        "query": "x",
+        "isa": isa,
+        "lat": "4",
+        "cpi": "0.50-4.92",
+        "source_kinds": ["measured"],
+        "branch_cost": "not taken to taken",
+        "timing": {"ZEN4": {"lat": 4.0, "cpi": 4.92, "cpi_min": 0.5, "source_kind": "measured"}},
+    }
+    untimed = {
+        "query": "x",
+        "isa": isa,
+        "lat": "-",
+        "cpi": "-",
+        "source_kinds": [],
+        "timing": {},
+        "arch": arch,
+    }
+    assert _pin_arch([record], arch) == ([untimed] if kept else [])
+    assert record["branch_cost"] == "not taken to taken"
+
+
 def test_pin_arch_reports_a_missing_scalar_as_dash():
     records = [
         {"query": "x", "timing": {"SKX": {"lat": None, "cpi": 0.5, "source_kind": "modeled"}}}

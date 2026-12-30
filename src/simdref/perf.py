@@ -380,7 +380,7 @@ def is_trap(record: Any) -> bool:
         undefined = (metadata.get("iclass") or "").startswith("UD")
         return metadata.get("category") in ("INTERRUPT", "SYSCALL", "SYSRET") or undefined
     if architecture == "arm":
-        return metadata.get("group") == "exception"
+        return metadata.get("group") in ("exception", "perm_undef")
     return architecture == "riscv" and record.mnemonic in ("ecall", "ebreak", "c.ebreak")
 
 
