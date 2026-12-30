@@ -19,7 +19,7 @@ from __future__ import annotations
 from typing import Any, NamedTuple
 
 from simdref.perf_sources.cores import core_architecture
-from simdref.perf_sources.merge import field_kind
+from simdref.perf_sources.merge import SOURCE_UOPS_INFO, field_kind, field_source
 
 # x86 vendor sets mirror the web's current labels so old rows keep the same
 # group names. Non-x86 cores group by architecture, never by a fixed vendor.
@@ -260,8 +260,8 @@ def best_numeric(values: list[str]) -> str:
 # port string.  The vendor XML names those rows in the ``iclass`` attribute
 # (CALL_NEAR, CALL_FAR, JMP, JMP_FAR, JMPABS, RET_NEAR, RET_FAR) and the
 # catalog record keeps iclass in ``metadata``, so the drop keys on it and
-# every other measured row keeps its figures: VPCOMPRESSD (M512, K, ZMM) on
-# ZEN4 keeps its real 144 uops at a measured 72.50 cycles.
+# touches no other row: VPCOMPRESSD (M512, K, ZMM) on ZEN4 keeps its real
+# 144 uops at a measured 72.50 cycles.
 _HARNESS_ICLASS_PREFIXES = ("CALL", "JMP", "RET")
 
 
@@ -275,8 +275,122 @@ def _measurement_is_harness_contaminated(iclass: str | None) -> bool:
     return bool(iclass) and str(iclass).upper().startswith(_HARNESS_ICLASS_PREFIXES)
 
 
+# What the numbers of a branch assume.
+BRANCH_DEPENDS = "depends on the target"
+BRANCH_HANDLER = "depends on the handler"
+BRANCH_RANGE = "not taken to taken"
+BRANCH_PREDICTED = "if predicted"
+
+_X86_BRANCH_CATEGORIES = frozenset({"COND_BR", "UNCOND_BR", "CALL", "RET"})
+# The "group" of an Arm record.
+_ARM_BRANCH_GROUPS = frozenset(
+    {
+        "branch_imm",
+        "branch_reg",
+        "compbranch",
+        "compbranch_imm",
+        "compbranch_regs",
+        "compbranch_regs2",
+        "condbranch",
+        "miscbranch",
+        "testbranch",
+    }
+)
+# RISC-V records have no branch category.
+_RISCV_BRANCHES = frozenset(
+    {
+        "beq",
+        "beqi",
+        "bge",
+        "bgeu",
+        "blt",
+        "bltu",
+        "bne",
+        "bnei",
+        "c.beqz",
+        "c.bnez",
+        "c.j",
+        "c.jal",
+        "c.jalr",
+        "c.jr",
+        "cm.jalt",
+        "cm.jt",
+        "cm.popret",
+        "cm.popretz",
+        "dret",
+        "jal",
+        "jalr",
+        "mnret",
+        "mret",
+        "sret",
+    }
+)
+
+
+def is_branch(record: Any) -> bool:
+    """True for a branch, call or return of x86, Arm or RISC-V."""
+    architecture = getattr(record, "architecture", None)
+    metadata = getattr(record, "metadata", None) or {}
+    if architecture == "x86":
+        # XBEGIN, XEND and XABORT have a branch category and jump to no target.
+        transaction = (metadata.get("iclass") or "").startswith("X")
+        return metadata.get("category") in _X86_BRANCH_CATEGORIES and not transaction
+    if architecture == "arm":
+        return metadata.get("group") in _ARM_BRANCH_GROUPS
+    return architecture == "riscv" and record.mnemonic in _RISCV_BRANCHES
+
+
+def is_trap(record: Any) -> bool:
+    """True for an instruction that enters a handler or a system call, such as ``int`` or ``svc``."""
+    architecture = getattr(record, "architecture", None)
+    metadata = getattr(record, "metadata", None) or {}
+    if architecture == "x86":
+        undefined = (metadata.get("iclass") or "").startswith("UD")
+        return metadata.get("category") in ("INTERRUPT", "SYSCALL", "SYSRET") or undefined
+    if architecture == "arm":
+        return metadata.get("group") == "exception"
+    return architecture == "riscv" and record.mnemonic in ("ecall", "ebreak", "c.ebreak")
+
+
+def is_jcc(record: Any) -> bool:
+    """True for an x86 conditional jump on the flags."""
+    iclass = record_iclass(record) or ""
+    return (
+        record.metadata.get("category") == "COND_BR"
+        and iclass.startswith("J")
+        and iclass != "JRCXZ"
+    )
+
+
+def branch_note(record: Any, cores: list[str]) -> str:
+    """What the numbers that *cores* give for a branch assume, "" for other rows."""
+    if is_trap(record):
+        return BRANCH_HANDLER
+    if not is_branch(record):
+        return ""
+    sources: set[str] = set()
+    cpis: list[str] = []
+    for core in cores:
+        details = (record.arch_details or {}).get(core) or {}
+        if latency_bounds(details, record.operand_details) is not None:
+            sources.add(field_source(details, "latencies"))
+        if values := _cpi_values(details, record_iclass(record)):
+            sources.add(field_source(details, "cpi"))
+            cpis += values
+    if is_jcc(record):
+        if not sources:
+            return ""  # Other cores have a number: this core is missing.
+        if not all(map(_is_numeric, cpis)):
+            return BRANCH_RANGE
+    # A vendor or model number leaves out the cost of a wrong prediction.
+    return BRANCH_PREDICTED if sources - {SOURCE_UOPS_INFO} else BRANCH_DEPENDS
+
+
 def _cpi_values(details: dict[str, Any], iclass: str | None = None) -> list[str]:
-    if _measurement_is_harness_contaminated(iclass):
+    if (
+        _measurement_is_harness_contaminated(iclass)
+        and field_source(details, "cpi") == SOURCE_UOPS_INFO
+    ):
         return []
     measurement = details.get("measurement") or {}
     for key in ("TP_loop", "TP", "TP_unrolled", "TP_ports"):

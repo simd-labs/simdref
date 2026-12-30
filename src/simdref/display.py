@@ -12,7 +12,7 @@ import json
 import urllib.parse
 from typing import TYPE_CHECKING
 
-from rich.console import Console, ConsoleOptions, RenderResult
+from rich.console import Console, ConsoleOptions, Group, RenderResult
 from rich.panel import Panel
 from rich.rule import Rule
 from rich.table import Table
@@ -22,6 +22,8 @@ from simdref.perf import (
     best_latency_labeled,
     latency_cycle_values,
     latency_pair_text,
+    BRANCH_DEPENDS,
+    branch_note,
     perf_row_values,
     variant_perf_summary,
 )
@@ -582,7 +584,10 @@ def instruction_markdown(item, conn=None) -> str:
             "## instruction to intrinsic mapping\n\n"
             + "\n".join(f"- `{name}`" for name in item.linked_intrinsics)
         )
-    lines.extend(_perf_markdown_lines(measurement_rows(item)))
+    measurements = measurement_rows(item)
+    lines.extend(_perf_markdown_lines(measurements))
+    if note := _branch_line(measurements):
+        lines.append(note)
     lines.extend(_latency_pair_hover_lines(item))
     return "\n\n".join(lines)
 
@@ -761,6 +766,8 @@ def measurement_rows(item) -> list[dict]:
             # uops.info rows, the same default merge._entry_rank uses.
             row["source_tool"] = details.get("source") or SOURCE_UOPS_INFO
             row.update(borrowed_field_sources(details))
+            if note := branch_note(item, [arch]):
+                row["branch_cost"] = note  # perf_panel shows it, it is no column
             # The version and citation keys ride along for the footnote;
             # the exclude set keeps them out of the table columns.
             for stored, key in (
@@ -908,11 +915,21 @@ class PerfTable:
             yield Text(f"hidden, the terminal is too narrow: {', '.join(hidden)}", style="dim")
 
 
+def _branch_line(rows: list[dict]) -> str:
+    """What the numbers of a branch assume, "" for other instructions."""
+    notes = {row["branch_cost"] for row in rows if "branch_cost" in row}
+    # Cores without a number say nothing about the ones that have one.
+    shown = sorted(notes - {BRANCH_DEPENDS}) or sorted(notes)
+    return f"branch: {', '.join(shown)}" if shown else ""
+
+
 def perf_panel(rows: list[dict], kind: str) -> Panel:
     """The timings of one source kind (measured or modeled)."""
     border = perf_panel_border(kind)
-    table = PerfTable(rows, _MEASUREMENT_PREFERRED_ORDER, border)
-    return Panel(table, title=perf_panel_title(kind), border_style=border)
+    body = PerfTable(rows, _MEASUREMENT_PREFERRED_ORDER, border)
+    if note := _branch_line(rows):
+        body = Group(body, Text(note, style="dim"))
+    return Panel(body, title=perf_panel_title(kind), border_style=border)
 
 
 def latency_pair_panel(rows: list[dict], kind: str) -> Panel:

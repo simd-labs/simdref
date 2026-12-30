@@ -825,7 +825,8 @@ def _llm_instruction_payload(item) -> dict:
     lat, cpi = variant_perf_summary(
         item.arch_details, perf.record_iclass(item), item.operand_details
     )
-    return {
+    notes = {core: perf.branch_note(item, [core]) for core in item.arch_details}
+    payload = {
         "query": item.title,
         "intrinsic": item.linked_intrinsics,
         "isa": item.isa,
@@ -833,16 +834,24 @@ def _llm_instruction_payload(item) -> dict:
         "cpi": cpi,
         "summary": item.summary,
         "source_kinds": _payload_source_kinds(item.arch_details),
-        "timing": _llm_timing(item.arch_details, perf.record_iclass(item), item.operand_details),
+        "timing": _llm_timing(
+            item.arch_details, perf.record_iclass(item), item.operand_details, notes
+        ),
     }
+    if note := perf.branch_note(item, list(item.arch_details)):
+        payload["branch_cost"] = note
+    return payload
 
 
-def _llm_timing(arch_details, iclass: str | None = None, operands=None) -> dict[str, dict]:
-    """Return ``{core: {lat, cpi, ports, uops, source_kind}}`` for one instruction.
+def _llm_timing(
+    arch_details, iclass: str | None = None, operands=None, notes: dict[str, str] | None = None
+) -> dict[str, dict]:
+    """Return ``{core: {lat, cpi, cpi_min, ports, uops, source_kind}}`` for one instruction.
 
     Latency and CPI are microarchitecture properties, so the payload keys
     them by canonical core id instead of collapsing them to one scalar.
-    Cores with neither value are dropped. ``ports`` carries the upstream
+    Cores with neither value are dropped, unless *notes* has a branch label
+    for them: it becomes ``branch_cost``. ``ports`` carries the upstream
     port-pressure string verbatim (e.g. ``1*p01``: one uop issuable on
     port 0 or port 1). No pipe count is derived from it: ``cpi`` already
     measures issue throughput. A call/ret loop harness row, named by
@@ -859,8 +868,9 @@ def _llm_timing(arch_details, iclass: str | None = None, operands=None) -> dict[
         if not isinstance(details, dict):
             continue
         lat = _per_arch_value(details, lambda d: _latency_for(d, operands))
-        cpi = _cpi_bounds(details, iclass)[1]
-        if lat is None and cpi is None:
+        cpi_min, cpi = _cpi_bounds(details, iclass)
+        note = (notes or {}).get(core)
+        if lat is None and cpi is None and not note:
             continue
         ports = _ports_for(details, iclass)
         entry: dict = {
@@ -868,6 +878,10 @@ def _llm_timing(arch_details, iclass: str | None = None, operands=None) -> dict[
             "cpi": cpi,
             "source_kind": slot_kind(details),
         }
+        if cpi_min != cpi:
+            entry["cpi_min"] = cpi_min
+        if note:
+            entry["branch_cost"] = note
         entry.update(borrowed_field_sources(details))
         if ports:
             entry["ports"] = ports
@@ -893,14 +907,15 @@ def _merge_timing(per_instruction: list[dict[str, dict]]) -> dict[str, dict]:
             if current is None:
                 merged[core] = dict(entry)
                 continue
-            for field, source_key in (("lat", "latency_source"), ("cpi", "cpi_source")):
+            for field, *extra in (("lat", "latency_source"), ("cpi", "cpi_source", "cpi_min")):
                 new_value, old_value = entry.get(field), current.get(field)
                 if new_value is not None and (old_value is None or new_value < old_value):
                     current[field] = new_value
-                    if entry.get(source_key):
-                        current[source_key] = entry[source_key]
-                    else:
-                        current.pop(source_key, None)
+                    for key in extra:
+                        if entry.get(key):
+                            current[key] = entry[key]
+                        else:
+                            current.pop(key, None)
             for field, source_key in (("ports", "ports_source"), ("uops", "uops_source")):
                 if field not in current and entry.get(field) is not None:
                     current[field] = entry[field]
@@ -1107,12 +1122,13 @@ def _print_non_interactive_summary(
     """
     from simdref.annotate import (
         aggregate_perf,
+        arch_cpi_range,
         arch_perf,
         arch_perf_tag,
         collect_ports,
-        _fmt_num,
         fmt_arch_cpi,
         fmt_arch_latency,
+        fmt_range,
     )
     from simdref.perf_sources.cores import canonical_core_id
     from simdref.perf_sources.merge import borrowed_field_sources, slot_kind
@@ -1164,23 +1180,28 @@ def _print_non_interactive_summary(
                     "source_kind": slot_kind(details),
                     "ports": ports,
                 }
+                if cpi_range := arch_cpi_range(rec, core):
+                    entry["tput_cpi_min"] = cpi_range[0]
                 entry.update(borrowed_field_sources(details))
                 per_arch.append(entry)
             summary = aggregate_perf(rec, mode="avg", include_modeled=False)
-            payload["variants"].append(
-                {
-                    "key": rec.title,
-                    "summary": (rec.summary or "").strip() or None,
-                    "aggregate": {
-                        "latency_cycles": summary.latency,
-                        "tput_cpi": summary.cpi,
-                        "n_archs": summary.n_archs,
-                        "source_kind": summary.source_kind,
-                        "archs_used": summary.archs_used,
-                    },
-                    "per_arch": per_arch,
-                }
-            )
+            variant = {
+                "key": rec.title,
+                "summary": (rec.summary or "").strip() or None,
+                "aggregate": {
+                    "latency_cycles": summary.latency,
+                    "tput_cpi": summary.cpi,
+                    "n_archs": summary.n_archs,
+                    "source_kind": summary.source_kind,
+                    "archs_used": summary.archs_used,
+                },
+                "per_arch": per_arch,
+            }
+            if summary.cpi_min is not None:
+                variant["aggregate"]["tput_cpi_min"] = summary.cpi_min
+            if note := perf.branch_note(rec, iter_archs):
+                variant["branch_cost"] = note
+            payload["variants"].append(variant)
         typer.echo(_json.dumps(payload, indent=2, default=str))
         return 0
 
@@ -1196,21 +1217,25 @@ def _print_non_interactive_summary(
             lat, cpi, kind = arch_perf(rec, canonical_arch)
             ports = collect_ports(rec, arch=canonical_arch, archs_used=[canonical_arch])
             ports_str = ",".join(ports) if ports else "-"
-            tag = arch_perf_tag(canonical_arch, lat, cpi, kind)
+            note = perf.branch_note(rec, [canonical_arch])
+            tag = arch_perf_tag(canonical_arch, lat, cpi, kind, note)
             lat_text = fmt_arch_latency(rec, canonical_arch, lat)
             cpi_text = fmt_arch_cpi(rec, canonical_arch, cpi)
             typer.echo(f"  {tag}: lat={lat_text} cpi={cpi_text} ports={ports_str}")
         else:
             summary = aggregate_perf(rec, mode="avg", include_modeled=False)
+            note = perf.branch_note(rec, summary.archs_used)
             if summary.n_archs == 0:
                 # The TUI wording (tui._NO_DATA): no arch holds perf data.
-                typer.echo("  performance: no data")
+                typer.echo(f"  performance: {note or 'no data'}")
             else:
                 ports = collect_ports(rec, arch=None, archs_used=summary.archs_used)
                 ports_str = ",".join(ports) if ports else "-"
+                suffix = f", {note}" if note else ""
                 typer.echo(
-                    f"  avg over {summary.n_archs} arch(s) [{summary.source_kind}]: "
-                    f"lat={_fmt_num(summary.latency)}c cpi={_fmt_num(summary.cpi)} ports={ports_str}"
+                    f"  avg over {summary.n_archs} arch(s) [{summary.source_kind}{suffix}]: "
+                    f"lat={fmt_range(summary.latency_min, summary.latency)}c "
+                    f"cpi={fmt_range(summary.cpi_min, summary.cpi)} ports={ports_str}"
                 )
                 if summary.archs_used:
                     typer.echo(f"  archs: {', '.join(summary.archs_used)}")
@@ -1751,6 +1776,13 @@ def _llm_schema_payload() -> dict:
                         "type": "string",
                         "description": "Canonical core id the record was pinned to by --arch.",
                     },
+                    "branch_cost": {
+                        "type": "string",
+                        "description": (
+                            "Only for a branch or a trap: what its cost depends on, or what "
+                            "the numbers assume, such as `not taken to taken`."
+                        ),
+                    },
                     "timing": {
                         "type": "object",
                         "description": (
@@ -1776,6 +1808,13 @@ def _llm_schema_payload() -> dict:
                                     "description": (
                                         "Cycles per instruction on this core. "
                                         "ceil(lat / cpi) independent chains saturate the unit."
+                                    ),
+                                },
+                                "cpi_min": {
+                                    "type": "number",
+                                    "description": (
+                                        "The fastest value, when cpi is a range such as "
+                                        "that of a conditional jump, not taken to taken."
                                     ),
                                 },
                                 "ports": {
@@ -1848,6 +1887,10 @@ def _pin_arch(records: list[dict], arch: str) -> list[dict]:
         rec["arch"] = arch
         rec["lat"] = "-" if entry.get("lat") is None else _fmt_perf_scalar(entry["lat"])
         rec["cpi"] = "-" if entry.get("cpi") is None else f"{entry['cpi']:.2f}"
+        if "cpi_min" in entry:
+            rec["cpi"] = f"{entry['cpi_min']:.2f}-{rec['cpi']}"
+        if "branch_cost" in entry:
+            rec["branch_cost"] = entry["branch_cost"]
         rec["source_kinds"] = [entry["source_kind"]]
         pinned.append(rec)
     return pinned

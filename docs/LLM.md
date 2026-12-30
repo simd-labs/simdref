@@ -41,6 +41,8 @@ Payload shape (abridged):
 }
 ```
 
+`timing` maps each core to its `lat`, `cpi`, `uops` and `ports`. Where `cpi` is a range, `cpi_min` is its low end. A branch or a trap has `branch_cost`, such as `not taken to taken`.
+
 Free-form search yields `{"mode": "search", "results": [...]}`. Each entry has the `result` shape. Exact instruction hits give `results` too, one entry for each form.
 
 Some names are a CUDA intrinsic and an instruction, such as `fmax`. The answer is the intrinsic, and `detail` gives the `--isa` values that select the instruction.

@@ -45,6 +45,7 @@ from simdref.ingest_sources import (
     now_iso,
 )
 from simdref.models import Catalog, InstructionRecord, IntrinsicRecord, SourceVersion
+from simdref.perf import is_jcc
 from simdref.ptx import parse_ptx_instructions_payload, pick_spelling, stated_floors
 from simdref.riscv import parse_riscv_instruction_payload, parse_riscv_intrinsics_payload
 from simdref.urls import canonical_url
@@ -1341,6 +1342,27 @@ def parse_uops_xml(source: str | Path) -> list[InstructionRecord]:
     return _parse_uops_xml_keyed(source)[0]
 
 
+def range_jcc_throughput(records: list[InstructionRecord]) -> None:
+    """Give each x86 Jcc the ``TP_loop`` range of its displacement form on each core.
+
+    The numbers differ because the test loop takes some Jcc and not others, not
+    because of the condition. So each Jcc can cost any of them.
+    """
+    cells: dict[tuple[str, str], list[dict[str, str]]] = {}
+    for record in records:
+        if not is_jcc(record):
+            continue
+        for core, details in record.arch_details.items():
+            if details.get("measurement", {}).get("TP_loop"):
+                displacement = record.form.partition(" ")[2]
+                cells.setdefault((core, displacement), []).append(details["measurement"])
+    for measurements in cells.values():
+        values = [measurement["TP_loop"] for measurement in measurements]
+        low, high = min(values, key=float), max(values, key=float)
+        for measurement in measurements:
+            measurement["TP_loop"] = low if float(low) == float(high) else f"{low}-{high}"
+
+
 def _instruction_indexes(
     instructions: list[InstructionRecord],
 ) -> tuple[
@@ -1803,6 +1825,7 @@ def build_catalog(
     emit("Joined CUDA documentation into the CUDA rows")
     emit("Parsing instruction catalog")
     instructions = parse_uops_xml(uops_text)
+    range_jcc_throughput(instructions)
     instructions.extend(parse_arm_instruction_payload(arm_a64_text))
     instructions.extend(parse_riscv_instruction_payload(riscv_instructions_text))
     instructions.extend(parse_ptx_instructions_payload(ptx_text))

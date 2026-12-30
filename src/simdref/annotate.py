@@ -1208,6 +1208,9 @@ class PerfSummary:
     n_archs: int
     source_kind: str  # "measured", "modeled", "mixed"
     archs_used: list[str] = field(default_factory=list)
+    # The low ends, set when the values are a range.
+    latency_min: float | None = None
+    cpi_min: float | None = None
 
 
 def _per_arch_value(details: dict[str, Any], value_fn) -> float | None:
@@ -1298,13 +1301,15 @@ def aggregate_perf(
     arch_details = record.arch_details or {}
     iclass = perf.record_iclass(record)
 
-    def collect(kinds: tuple[str, ...]) -> tuple[list[float], list[float], list[str]]:
-        lats: list[float] = []
-        cpis: list[float] = []
+    Spans = list[tuple[float, float]]
+
+    def collect(kinds: tuple[str, ...]) -> tuple[Spans, Spans, list[str]]:
+        lats: Spans = []
+        cpis: Spans = []
         archs: list[str] = []
         for core, details in arch_details.items():
             lat = arch_latency(record, core)
-            cpi = _cpi_bounds(details, iclass)[1]
+            cpi_low, cpi = _cpi_bounds(details, iclass)
             # Each value joins the bucket of its own source: a borrowed
             # latency counts as its donor's kind, never as the owner's.
             lat_ok = lat is not None and field_kind(details, "latencies") in kinds
@@ -1313,9 +1318,10 @@ def aggregate_perf(
                 continue
             archs.append(core)
             if lat_ok:
-                lats.append(lat)
+                lat_range = arch_latency_range(record, core)
+                lats.append((lat_range[0] if lat_range else lat, lat))
             if cpi_ok:
-                cpis.append(cpi)
+                cpis.append((cpi_low, cpi))
         return lats, cpis, archs
 
     lats, cpis, archs = collect(("measured",))
@@ -1328,22 +1334,23 @@ def aggregate_perf(
         lats, cpis, archs = collect(("measured", "modeled"))
         source_kind = "mixed"
 
-    def reduce(values: list[float]) -> float | None:
-        if not values:
-            return None
-        if mode == "avg":
-            return statistics.fmean(values)
-        if mode == "median":
-            return statistics.median(values)
-        if mode == "best":
-            return min(values)
-        if mode == "worst":
-            return max(values)
-        raise ValueError(f"unknown --agg mode: {mode}")
+    def reduce(spans: Spans) -> tuple[float | None, float | None]:
+        """``(low, high)`` by *mode*; low is None when both show the same."""
+        if not spans:
+            return None, None
+        pick = {"avg": statistics.fmean, "median": statistics.median, "best": min, "worst": max}
+        if mode not in pick:
+            raise ValueError(f"unknown --agg mode: {mode}")
+        low, high = (pick[mode](side) for side in zip(*spans))
+        return (None if _fmt_num(low) == _fmt_num(high) else low), high
 
+    latency_min, latency = reduce(lats)
+    cpi_min, cpi = reduce(cpis)
     return PerfSummary(
-        latency=reduce(lats),
-        cpi=reduce(cpis),
+        latency=latency,
+        cpi=cpi,
+        latency_min=latency_min,
+        cpi_min=cpi_min,
         n_archs=len(archs),
         source_kind=source_kind,
         archs_used=archs,
@@ -1361,6 +1368,11 @@ def _fmt_num(x: float | None) -> str:
     if float(x).is_integer():
         return f"{x:.1f}"
     return f"{x:.2f}"
+
+
+def fmt_range(low: float | None, high: float | None) -> str:
+    """``MIN-MAX`` when *low* is set, else *high*."""
+    return _fmt_num(high) if low is None else f"{_fmt_num(low)}-{_fmt_num(high)}"
 
 
 def arch_perf(record: InstructionRecord, arch: str) -> tuple[float | None, float | None, str]:
@@ -1382,15 +1394,18 @@ def arch_perf(record: InstructionRecord, arch: str) -> tuple[float | None, float
     return lat, cpi, slot_kind_label(details)
 
 
-def arch_perf_tag(arch: str, lat: float | None, cpi: float | None, kind: str) -> str:
+def arch_perf_tag(
+    arch: str, lat: float | None, cpi: float | None, kind: str, note: str = ""
+) -> str:
     """Provenance label for a perf row pinned to *arch*.
 
-    ``[missing:<arch>]`` when the catalog holds no latency and no CPI for
-    *arch*, so an empty row never reads as "measured to cost nothing".
+    *note* (:func:`simdref.perf.branch_note`), else ``[missing:<arch>]``, when
+    the catalog holds no latency and no CPI for *arch*, so an empty row never
+    reads as "measured to cost nothing".
     """
     if lat is None and cpi is None:
-        return f"[missing:{arch}]"
-    return f"[{arch}, {kind}]"
+        return f"[{note or f'missing:{arch}'}]"
+    return f"[{arch}, {kind}{', ' + note if note else ''}]"
 
 
 def _ports_for(details: dict[str, Any], iclass: str | None = None) -> str | None:
@@ -1479,7 +1494,7 @@ def format_annotation(
             lat, cpi, kind = arch_perf(record, arch)
             lat_text = fmt_arch_latency(record, arch, lat)
             cpi_text = fmt_arch_cpi(record, arch, cpi)
-            tag = arch_perf_tag(arch, lat, cpi, kind)
+            tag = arch_perf_tag(arch, lat, cpi, kind, perf.branch_note(record, [arch]))
             uops_val, microcoded_val = _uops_for(
                 (record.arch_details or {}).get(arch) or {}, arch, perf.record_iclass(record)
             )
@@ -1493,14 +1508,14 @@ def format_annotation(
                 if perf_summary is not None
                 else aggregate_perf(record, mode=agg, include_modeled=include_modeled)
             )
-            lat, cpi = summary.latency, summary.cpi
+            note = perf.branch_note(record, summary.archs_used)
             if summary.n_archs == 0:
-                tag = "[no data]"
-            elif arch is None and agg == "avg":
-                tag = f"[avg of {summary.n_archs} archs, {summary.source_kind}]"
+                tag = f"[{note or 'no data'}]"
             else:
-                tag = f"[{agg} of {summary.n_archs} archs, {summary.source_kind}]"
-            lat_text, cpi_text = f"{_fmt_num(lat)}c", _fmt_num(cpi)
+                suffix = f", {note}" if note else ""
+                tag = f"[{agg} of {summary.n_archs} archs, {summary.source_kind}{suffix}]"
+            lat_text = f"{fmt_range(summary.latency_min, summary.latency)}c"
+            cpi_text = fmt_range(summary.cpi_min, summary.cpi)
         perf_frag = f"lat={lat_text} cpi={cpi_text}{uops_frag} {tag}"
         parts.append(perf_frag)
     return " | ".join(parts)
@@ -1529,8 +1544,8 @@ class AnnotateOptions:
 # fixed markers, or a perf row "<summary> | lat=<n>c[ (<path>)] cpi=<n>[ uops=<n>]
 # <tag>". A looser shape test deletes foreign comments (round-2 review).
 # The tag alternatives below are exactly what the renderer writes:
-# "[no data]" (1507), "[missing:<arch>]" / "[<arch>, <kind>]"
-# (arch_perf_tag 1338-1339) and "[<agg> of <n> archs, <kind>]" (1509-1511).
+# "[no data]", "[<branch note>]", "[missing:<arch>]", "[<arch>, <kind>]" and
+# "[<agg> of <n> archs, <kind>]"; the last two may end in the branch note.
 # <arch> is a core-table name (cores.py), <kind> is slot_kind_label's
 # measured|modeled|mixed with its optional "(<src>)" or "(owner <src>, <field>
 # from <src>, ...)" suffix (merge.py:159-176), <agg> is one of the four
@@ -1547,10 +1562,14 @@ _KIND = (
     rf"| \(owner (?:{_SRCS}), (?:{_FIELD_LABELS}) from (?:{_SRCS})"
     rf"(?:, (?:{_FIELD_LABELS}) from (?:{_SRCS}))*\))?"
 )
+_NOTES = "|".join(
+    (perf.BRANCH_DEPENDS, perf.BRANCH_HANDLER, perf.BRANCH_PREDICTED, perf.BRANCH_RANGE)
+)
+_NOTE = rf"(?:, (?:{_NOTES}))?"
 _TAG = (
-    rf"(?:\[no data\]|\[missing:(?:{_ARCH_IDS})\]"
-    rf"|\[(?:{_ARCH_IDS}), {_KIND}\]"
-    rf"|\[(?:avg|median|best|worst) of [0-9]+ archs, {_KIND}\])"
+    rf"(?:\[no data\]|\[(?:{_NOTES})\]|\[missing:(?:{_ARCH_IDS})\]"
+    rf"|\[(?:{_ARCH_IDS}), {_KIND}{_NOTE}\]"
+    rf"|\[(?:avg|median|best|worst) of [0-9]+ archs, {_KIND}{_NOTE}\])"
 )
 _ROW_GRAMMAR = re.compile(
     rf"(?:.* \| )?lat=(?:-?[0-9]+\.[0-9]{{1,2}}(?:--?[0-9]+\.[0-9]{{1,2}})?|-)c"
@@ -1613,6 +1632,14 @@ def _row_fields(record: InstructionRecord, opts: AnnotateOptions) -> dict[str, A
         "cpi": cpi_val,
         "ports": collect_ports(record, arch=opts.arch, archs_used=archs_used),
     }
+    if note := perf.branch_note(record, archs_used if opts.arch is None else [opts.arch]):
+        fields["branch_cost"] = note
+    if summary is not None:
+        # "latency" and "cpi" keep the max, the same as the pinned row below.
+        if summary.latency_min is not None:
+            fields["latency_min"], fields["latency_max"] = summary.latency_min, summary.latency
+        if summary.cpi_min is not None:
+            fields["cpi_min"], fields["cpi_max"] = summary.cpi_min, summary.cpi
     if opts.arch is not None:
         lat_range = arch_latency_range(record, opts.arch)
         if lat_range is not None:
