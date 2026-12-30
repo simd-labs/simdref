@@ -302,7 +302,7 @@ class EmptySummaryReaderTests(unittest.TestCase):
         record = _riscv(VFSQRT_ITEM, with_docs=False)
         self.assertEqual(record.summary, "")
         page = instruction_page(record)
-        name = page.split(".SH NAME\n", 1)[1].split("\n", 1)[0]
+        name = page.split(".SH NAME\n.nh\n.ad l\n", 1)[1].split("\n", 1)[0]
         self.assertEqual(name, record.key)
         self.assertNotIn("\\-", name)
 

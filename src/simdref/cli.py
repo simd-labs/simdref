@@ -1453,10 +1453,11 @@ def _render_manpage(conn, name: str) -> str | None:
     from simdref.manpages import instruction_page, intrinsic_page
 
     intrinsic = load_intrinsic_from_db(conn, name)
-    if intrinsic is not None:
+    rows = load_instructions_by_mnemonic_from_db(conn, name)
+    # The lookups ignore letter case: FABS is an instruction, fabs a CUDA function.
+    if intrinsic is not None and (intrinsic.name == name or not rows):
         linked = linked_instruction_records(None, intrinsic, conn=conn)
         return intrinsic_page(intrinsic, linked_instructions=linked)
-    rows = load_instructions_by_mnemonic_from_db(conn, name)
     if not rows and name != name.lower():
         rows = load_instructions_by_mnemonic_from_db(conn, name.lower())
     if not rows:

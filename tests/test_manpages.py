@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from simdref.manpages import _roff_escape, write_manpages
+from simdref.manpages import _roff_escape, instruction_page, intrinsic_page, write_manpages
 from simdref.models import Catalog, InstructionRecord, IntrinsicRecord
 
 
@@ -26,10 +26,55 @@ def test_roff_escape_leaves_mid_line_dot_alone():
 
 def test_roff_escape_disarms_dot_in_multiline():
     out = _roff_escape("normal\n.rq request\nafter")
-    lines = out.split("\n")
-    assert lines[0] == "normal"
-    assert lines[1].startswith(r"\&")
-    assert lines[2] == "after"
+    assert out.split("\n") == ["normal", ".br", r"\&.rq request", ".br", "after"]
+
+
+def test_instruction_page_shows_each_section_of_the_record():
+    record = InstructionRecord(
+        mnemonic="TESTOP FAR",
+        form="TESTOP FAR (R64, 0)",
+        summary="Short text",
+        architecture="x86",
+        description={
+            "Operation": "a := b\nc := d",
+            "Protected Mode Exceptions": "#GP(0) one",
+            "Syntax": "testop.type d;",
+        },
+        arch_details={
+            "SKL": {"measurement": {"uops": "1"}},
+            "ZEN4": {"measurement": {"uops": "2"}},
+        },
+    )
+    page = instruction_page(record)
+    assert "\nTESTOP\\-FAR \\- Short text\n.SH SYNOPSIS\n" in page
+    assert "\nTESTOP FAR (R64, 0)\n" in page
+    order = ["DESCRIPTION", "OPERATION", "PROTECTED MODE EXCEPTIONS", "SYNTAX", "ARCHITECTURE"]
+    places = [page.index(f".SH {title}\n") for title in order]
+    assert places == sorted(places)
+    assert "Short text" in page[places[0] : places[1]]
+    assert "a := b\n.br\nc := d" in page
+    assert "SKL: uops=1\n.br\nZEN4: uops=2" in page
+
+
+def test_intrinsic_page_shows_each_section_of_the_record():
+    record = IntrinsicRecord(
+        name="foo",
+        signature="int foo(int a);",
+        description="Short text.\n\tMore text.",
+        header="x.h",
+        doc_sections={
+            "Prototype": "int foo(int a);\nint foo(long a);",
+            "Operation": "dst := a",
+            "Return": r"Returns \( \pm\infty \).",
+        },
+    )
+    page = intrinsic_page(record, linked_instructions=[])
+    assert "foo \\- Short text.\n.SH" in page
+    assert "Short text.\n.br\n\tMore text." in page
+    assert "int foo(int a);\n.br\nint foo(long a);" in page
+    assert ".SH OPERATION\n" in page and "dst := a" in page
+    assert "\u00b1\u221e" in page and "infty" not in page
+    assert "PROTOTYPE" not in page
 
 
 def test_write_manpages_mnemonic_page_first_occurrence_wins(tmp_path: Path):

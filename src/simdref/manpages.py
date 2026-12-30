@@ -11,7 +11,8 @@ import hashlib
 from collections.abc import Callable
 from pathlib import Path
 
-from simdref.display import display_architecture
+from simdref.cuda_docs import tex_to_text
+from simdref.display import display_architecture, doc_math_fields
 from simdref.models import Catalog, InstructionRecord, IntrinsicRecord
 from simdref.queries import (
     build_intrinsic_instruction_index,
@@ -24,13 +25,19 @@ from simdref.storage import merge_intrinsic_rows
 def _roff_escape(text: str) -> str:
     text = text.replace("\\", "\\\\").replace("-", "\\-")
     # roff reads a line that starts with . or ' as a request; \& prevents it.
-    return "\n".join(
+    # roff joins the lines of a paragraph; .br keeps each line break.
+    return "\n.br\n".join(
         rf"\&{line}" if line.startswith((".", "'")) else line for line in text.split("\n")
     )
 
 
 def _section(title: str, body: str) -> str:
-    return f".SH {title}\n{body}\n"
+    # Names, code and links get no hyphen and no stretched spaces. .SH resets both.
+    return f".SH {title}\n.nh\n.ad l\n{body}\n"
+
+
+def _text_sections(sections: dict[str, str]) -> list[str]:
+    return [_section(title.upper(), _roff_escape(text)) for title, text in sections.items()]
 
 
 def _metric_lines(record: InstructionRecord) -> list[str]:
@@ -63,17 +70,18 @@ def intrinsic_page(
 ) -> str:
     if linked_instructions is None:
         linked_instructions = linked_instruction_records(catalog, record)
+    sections = {
+        "Description": record.description or "No description available.",
+        **record.doc_sections,
+    }
+    for title in doc_math_fields(record):
+        sections[title] = tex_to_text(sections[title])
+    synopsis = sections.pop("Prototype", record.signature)
     parts = [f'.TH "{record.name}" "7" "simdref" "simdref" "SIMD Intrinsic Reference"\n']
-    parts.append(
-        _section(
-            "NAME",
-            f"{_roff_escape(record.name)} \\- {_roff_escape(record.description or 'intrinsic')}",
-        )
-    )
-    parts.append(_section("SYNOPSIS", f".nf\n{_roff_escape(record.signature)}\n.fi"))
-    parts.append(
-        _section("DESCRIPTION", _roff_escape(record.description or "No description available."))
-    )
+    brief = (record.description or "intrinsic").split("\n")[0]
+    parts.append(_section("NAME", f"{_roff_escape(record.name)} \\- {_roff_escape(brief)}"))
+    parts.append(_section("SYNOPSIS", _roff_escape(synopsis)))
+    parts.extend(_text_sections(sections))
     parts.append(_section("HEADER", _roff_escape(record.header or "Unknown")))
     if record.url:
         parts.append(_section("SOURCE", _roff_escape(record.url)))
@@ -101,18 +109,13 @@ def intrinsic_page(
 
 def instruction_page(record: InstructionRecord) -> str:
     parts = [f'.TH "{record.mnemonic}" "7" "simdref" "simdref" "SIMD Instruction Reference"\n']
-    name = _roff_escape(record.title)
+    # The man index takes one word here: the file name of the page, not the form.
+    name = _roff_escape(_safe_page_name(record.mnemonic))
     if record.summary:
         name += f" \\- {_roff_escape(record.summary)}"
     parts.append(_section("NAME", name))
-    if record.description.get("Description"):
-        parts.append(_section("DESCRIPTION", _roff_escape(record.description["Description"])))
-    else:
-        parts.append(_section("DESCRIPTION", _roff_escape(record.summary)))
-    if record.description.get("Operation"):
-        parts.append(
-            _section("OPERATION", f".nf\n{_roff_escape(record.description['Operation'])}\n.fi")
-        )
+    parts.append(_section("SYNOPSIS", _roff_escape(record.title)))
+    parts.extend(_text_sections({"Description": record.summary, **record.description}))
     parts.append(
         _section(
             "ARCHITECTURE", _roff_escape(display_architecture(record.architecture or "Unknown"))
@@ -133,16 +136,6 @@ def instruction_page(record: InstructionRecord) -> str:
             _roff_escape("\n".join(_metric_lines(record)) or "No performance metrics available."),
         )
     )
-    if record.description.get("Flags Affected"):
-        parts.append(_section("FLAGS AFFECTED", _roff_escape(record.description["Flags Affected"])))
-    for exc_key in (
-        "Exceptions",
-        "SIMD Floating-Point Exceptions",
-        "Numeric Exceptions",
-        "Other Exceptions",
-    ):
-        if record.description.get(exc_key):
-            parts.append(_section(exc_key.upper(), _roff_escape(record.description[exc_key])))
     return "".join(parts)
 
 

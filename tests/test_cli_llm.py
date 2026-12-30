@@ -349,6 +349,8 @@ class LlmFilterTests(unittest.TestCase):
         detail = cli._build_llm_payload(self.conn, "maxx", 8)["detail"]
         self.assertEqual(detail, "also an instruction, select it with --isa: Arm")
         self.assertNotIn("detail", cli._build_llm_payload(self.conn, "add_avx_1", 8))
+        self.assertIn("MAXX (D0)", cli._render_manpage(self.conn, "MAXX"))
+        self.assertNotIn("MAXX (D0)", cli._render_manpage(self.conn, "maxx"))
         for arch in (None, "SKL"):
             out = io.StringIO()
             with (

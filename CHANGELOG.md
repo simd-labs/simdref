@@ -64,6 +64,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `_mm256_dpbusd_epi32` and 374 other intrinsics with more than one catalog row show the ISA of each row.
 - TUI: a result that contains the query as a whole word ranks first.
 - Shell completion works in `bash`, `zsh` and `fish`.
+- `isa man` shows each section of the record, with its line breaks. Before, it left out sections such as the operation of an intrinsic, the opcode table, the exceptions of the protected mode and the syntax of a PTX row, and it joined the lines of the timing list. The page of an overloaded RVV intrinsic shows each prototype.
+- `isa man FABS` shows the instruction, and `isa man fabs` the CUDA function. Before, both showed the function. The same applies to `FMAX`, `FMIN`, `UMAX` and `UMIN`.
+- `apropos` shows the summary of each page of `isa install-manpages` that has one. Before, 3339 pages, such as `DIV` and `MUL`, had the text "(unknown subject)".
 - `isa man` shows the lines that start with a period or an apostrophe. `isa install-manpages` gives the short name of a mnemonic to the form that `isa man` shows.
 - `isa llm query fadd` gives each `fadd` of the catalog. It gave only the x87 `FADDP`, because the word alone assembles to that form. The same applies to `movsd`, `fmul`, `sb` and 16 other names.
 - Ten names, such as `fmax` and `min`, are a CUDA intrinsic and an instruction. `isa fmax` prints both, and `--arch`, `--isa` and `--preset` reach the instruction.
