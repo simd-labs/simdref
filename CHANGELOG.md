@@ -5,6 +5,13 @@ All notable changes to `simdref` are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- 689 timings of the Neoverse cores show the value of the Arm guide where one guide group fits the form. Before, the LLVM model won: scalar `ssra` on `neoverse-n1` showed 2 cycles, and the guide has 4. Where the guide leaves a doubt, the LLVM value stays.
+- 125 Neoverse timings had the label of a guide group for other registers, such as an `ASIMD` group on an SVE form. They have the same value and the label `llvm-mca` now.
+
 ## [0.0.23], 2026-12-30
 
 ### Fixed

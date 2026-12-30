@@ -31,7 +31,9 @@ import subprocess
 import sys
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
+from simdref.models import InstructionRecord
 from simdref.perf_sources.cores import canonical_core_id
 from simdref.perf_sources.merge import SOURCE_ARM_SWOPT, PerfRow, cpi_for, ipc_value, write_json
 from simdref.tablecols import row_tail, strip_footnote, word_spans
@@ -345,6 +347,87 @@ def _cpi(throughput: str) -> str:
     return cpi_for(ipc)
 
 
+def _mnemonics(cell: str) -> list[str]:
+    """``ADD{S}`` names ADD and ADDS, ``SADDL(2)`` is SADDL in the catalog."""
+    base, _, suffix = cell.partition("{")
+    base = base.partition("(")[0]
+    return [base, base + suffix[:-1]] if suffix else [base]
+
+
+def _group_class(name: str) -> str:
+    """Register file of a guide group outside the SVE tables."""
+    if name.startswith(("ASIMD", "Crypto")):
+        return "asimd"
+    if name.startswith(("FP", "Scalar convert")):
+        return "fp"
+    return "fp memory" if name.startswith(("Load vector", "Store vector")) else "int"
+
+
+def _form_class(record: InstructionRecord) -> str:
+    """Register file of a catalog form, from its Arm encoding group."""
+    group = record.metadata.get("group", "")
+    if group.startswith("sve_"):
+        return "sve"
+    if group.startswith(("asimd", "asisd", "crypto")):
+        return "asimd"
+    if group.startswith("float"):
+        return "fp"
+    first = record.metadata.get("syntax", "").partition("(")[2]
+    if group.startswith(("ldst", "loadlit")) and first.startswith(("<B", "<H", "<S", "<D", "<Q")):
+        return "fp memory"
+    return "int" if group else ""
+
+
+def fits(record: InstructionRecord, row: PerfRow) -> bool:
+    """False when the guide group is for other registers than those of *record*."""
+    if row.register_class != _form_class(record):
+        return False
+    # "Predicate counting vector" is for Z registers, "Predicate transpose" is not.
+    group = row.extra_measurement["instruction_group"]
+    predicate = group.startswith("Predicate") and "vector" not in group
+    return not (predicate and "<Z" in record.metadata.get("syntax", ""))
+
+
+def _is_joined(name: str) -> bool:
+    """True when the PDF text put a second row, a note or a mnemonic into the name."""
+    first, *rest = (word.strip("(") for word in name.split())
+    heading = any(word[:1].isupper() and word[1:2].islower() for word in rest)
+    # "B, H, S" and "ALL," are sizes and patterns, "SRSRA," is a mnemonic.
+    mnemonic = any(len(word) > 4 and word.endswith(",") and word.isupper() for word in rest)
+    return first in rest or heading or mnemonic
+
+
+def sole_row(
+    record: InstructionRecord, model: dict[str, Any] | None, rows: list[PerfRow]
+) -> PerfRow | None:
+    """Return the guide row that states the one timing of *record*, or None.
+
+    *rows* are the guide rows of the mnemonic on one core, *model* is the slot
+    that llvm-mca gives the form. None means that the guide leaves a doubt.
+    """
+    rows = [row for row in rows if fits(record, row)]
+    if model is None or len({(row.latency, row.cpi) for row in rows}) != 1:
+        return None
+    row = rows[0]
+    cycles = "".join(entry["cycles"] for entry in model.get("latencies", ())[:1])
+    cpi = (model.get("measurement") or {}).get("TP_loop", "")
+    # A model range, or 0 cycles, means that the variants of the form differ.
+    if not (row.latency and row.cpi) or cycles in ("", "0") or "-" in cycles + cpi:
+        return None
+    # Two instructions per cycle on the one unit "V0" is a misprint of the guide.
+    for unit in row.extra_measurement["pipelines"].replace(",", " ").split():
+        if 0 < sum(map(str.isdigit, unit)) * float(row.cpi) < 0.99:
+            return None
+    # An alias has special cases (MOV Wd, Vn.S[0] is UMOV, not the MOV group).
+    names = [row.extra_measurement["instruction_group"] for row in rows]
+    if record.metadata.get("aliasof") or any(map(_is_joined, names)):
+        return None
+    # A name that states a variant ("D-form", "64x64") needs a second group that agrees.
+    if len(names) == 1 and any(mark in names[0] for mark in ("form", "(", "+", "element size")):
+        return None
+    return row
+
+
 def perf_rows(groups: list[dict], cpu: str) -> tuple[list[PerfRow], int]:
     """Expand group rows to one PerfRow per mnemonic.
 
@@ -358,7 +441,10 @@ def perf_rows(groups: list[dict], cpu: str) -> tuple[list[PerfRow], int]:
     issue = spec.issue if spec else ""
     url = spec.citation_url if spec else ""
     rows: list[PerfRow] = []
+    sve = False
     for g in groups:
+        # The SVE tables end the guide and start with this group.
+        sve = sve or g["group"].startswith("Loop control, based on predicate")
         latency = _clean_num(g["latency"])
         extra = {
             "pipelines": g["pipelines"].rstrip(","),
@@ -368,7 +454,7 @@ def perf_rows(groups: list[dict], cpu: str) -> tuple[list[PerfRow], int]:
         if g["notes"] and g["notes"] != "-":
             extra["notes"] = g["notes"]
         cpi = _cpi(g["throughput"])
-        for mnem in dict.fromkeys(g["mnemonics"]):
+        for mnem in dict.fromkeys(m for cell in g["mnemonics"] for m in _mnemonics(cell)):
             rows.append(
                 PerfRow(
                     mnemonic=mnem,
@@ -382,6 +468,7 @@ def perf_rows(groups: list[dict], cpu: str) -> tuple[list[PerfRow], int]:
                     applies_to="mnemonic",
                     citation_url=url,
                     extra_measurement=extra,
+                    register_class="sve" if sve else _group_class(g["group"]),
                 )
             )
     return rows, 0

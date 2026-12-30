@@ -257,6 +257,8 @@ class PerfRow:
     # Operand classes per key position (e.g. frozenset({"xmm"}) for
     # ``xmm1``). Empty means the row matches by the form string.
     form_classes: tuple[frozenset[str], ...] = ()
+    # Register file of an arm-swopt group, see arm_swopt.sole_row.
+    register_class: str = ""
 
     def as_arch_details_entry(self) -> dict[str, Any]:
         entry: dict[str, Any] = {
@@ -396,9 +398,12 @@ def merge_perf_rows(
     XED iform or operand classes are updated. Otherwise the row applies to
     every register form of the mnemonic (``applies_to="mnemonic"``), except
     SME-only forms (ZA tiles, ZA arrays, ZT0 tables), which no source
-    measures. An arm-swopt row also needs the timing that llvm-mca gives the
-    form, see :func:`_confirms`. A row for a core that uops.info measured
-    skips the forms of an ISA with no measurement there (AVX-512 on Zen 3).
+    measures. An arm-swopt row lands only on the register file of its group.
+    There it wins when it is the one timing of the guide for the form
+    (:func:`~simdref.perf_sources.arm_swopt.sole_row`), or when it confirms the
+    timing that llvm-mca gives the form (:func:`_confirms`). A row for a core
+    that uops.info measured skips the forms of an ISA with no measurement there
+    (AVX-512 on Zen 3).
 
     ``overwrite=False`` (default) keeps one value per ``arch_details[core]``
     slot: an incoming row replaces the existing entry only when its source
@@ -413,10 +418,11 @@ def merge_perf_rows(
     Returns the number of ``arch_details[core]`` entries newly written.
     """
     records = list(records)
-    # amd_swopt imports this module, so the import stays function-local.
+    # Both modules import this module, so the imports stay function-local.
     # Mnemonic keys normalize the way the byte matcher does: the workbook
     # "JMP (near)" and the catalog "JMP" share one key.
     from simdref.perf_sources.amd_swopt import _norm_mnemonic
+    from simdref.perf_sources.arm_swopt import fits, sole_row
 
     by_arch_mnemonic: dict[tuple[str, str], list[InstructionRecord]] = {}
     for record in records:
@@ -437,6 +443,11 @@ def merge_perf_rows(
         resolved = match_rows_by_bytes([rows[i] for i in amd_at], records)
         if resolved is not None:
             amd_matches = dict(zip(amd_at, resolved))
+
+    arm_rows: dict[tuple[str, str], list[PerfRow]] = {}
+    for row in rows:
+        if row.source == SOURCE_ARM_SWOPT:
+            arm_rows.setdefault((row.mnemonic, row.core), []).append(row)
 
     measured_isas = _measured_isas(records)
     written = 0
@@ -501,12 +512,11 @@ def merge_perf_rows(
                 if "measurement" not in entry:
                     continue
             existing = record.arch_details.get(row.core)
-            if (
-                row.source == SOURCE_ARM_SWOPT
-                and record.enc_mask
-                and not _confirms(entry, existing)
-            ):
-                continue
+            if row.source == SOURCE_ARM_SWOPT and record.enc_mask:
+                sole = sole_row(record, existing, arm_rows[row.mnemonic, row.core])
+                confirmed = not sole and fits(record, row) and _confirms(entry, existing)
+                if row is not sole and not confirmed:
+                    continue
             if existing is not None and not overwrite:
                 old_rank = _entry_rank(existing)
                 if new_rank is None or old_rank is None:
