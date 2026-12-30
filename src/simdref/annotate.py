@@ -282,6 +282,21 @@ def _is_lone_rex(token: str) -> bool:
 
 _LONE_PREFIX_TOKENS = _X86_PREFIX_TOKENS | {"addr16", "data32"}
 
+# Instructions that compilers print and that have no catalog row. The assembler
+# makes several instructions of each RISC-V macro.
+_FAR_JUMP = "Macro: auipc, jalr. The cost depends on the target."
+_ROWLESS = {
+    ("x86", "ffreep"): "Free an x87 register and pop the stack. No measured row.",
+    ("riscv", "call"): _FAR_JUMP,
+    ("riscv", "tail"): _FAR_JUMP,
+    ("riscv", "jump"): _FAR_JUMP,
+    ("riscv", "la"): "Macro: auipc, then addi or ld.",
+    ("riscv", "lla"): "Macro: auipc, addi.",
+    ("riscv", "la.tls.gd"): "Macro: auipc, addi.",
+    ("riscv", "la.tls.ie"): "Macro: auipc, ld.",
+    ("riscv", "li"): "Macro: lui, addi and slli as the value needs.",
+}
+
 
 def _strip_prefix_tokens(head: str) -> str:
     """Drop leading x86 prefix tokens; return the text from the mnemonic on."""
@@ -1551,7 +1566,10 @@ class AnnotateOptions:
 # from <src>, ...)" suffix (merge.py:159-176), <agg> is one of the four
 # CLI choices (cli.py:1269). A foreign [tag] with valid numbers stays
 # (round-5 review).
-_MARKER_GRAMMAR = re.compile(r"\?\?|\S+: no measured row|Instruction prefix \([^()]*\)\.")
+_MARKER_GRAMMAR = re.compile(
+    r"\?\?|\S+: no measured row|Instruction prefix \([^()]*\)\.|"
+    + "|".join(sorted(map(re.escape, set(_ROWLESS.values()))))
+)
 _ARCH_IDS = "|".join(
     sorted({re.escape(alias) for core in cores.CANONICAL_CORES for alias in core.aliases})
 )
@@ -1695,25 +1713,30 @@ def _annotate_instruction(
         stats["parsed"] = stats.get("parsed", 0) + 1
     mark = "//" if (line_isa or opts.isa) == "arm" else "#"
     token = parsed.mnemonic.lower()
-    if not parsed.operands and (token in _LONE_PREFIX_TOKENS or _is_lone_rex(token)):
-        # A lone x86 prefix assembles to its prefix byte and its row is the
-        # prefix record: never a neighbour form and never a silent drop.
-        summary = f"Instruction prefix ({token})."
-        prefix_rec: dict[str, Any] = {
+
+    def text_row(summary: str) -> tuple[str, str, dict[str, Any]]:
+        text_rec: dict[str, Any] = {
             "mnemonic": parsed.mnemonic,
             "known": True,
             "summary": summary,
             "annotation": summary,
         }
         if parsed.address is not None:
-            prefix_rec["address"] = f"0x{parsed.address:x}"
+            text_rec["address"] = f"0x{parsed.address:x}"
         if parsed.source_file:
-            prefix_rec["source_file"] = parsed.source_file
+            text_rec["source_file"] = parsed.source_file
         if parsed.source_line is not None:
-            prefix_rec["source_line"] = parsed.source_line
+            text_rec["source_line"] = parsed.source_line
+        text_rec["line"] = line_number
+        text_rec["source"] = parsed.raw
         if stats is not None:
             stats["recognized"] = stats.get("recognized", 0) + 1
-        return "", f"   {mark} {summary}", prefix_rec
+        return "", f"   {mark} {summary}", text_rec
+
+    if not parsed.operands and (token in _LONE_PREFIX_TOKENS or _is_lone_rex(token)):
+        # A lone x86 prefix assembles to its prefix byte and its row is the
+        # prefix record: never a neighbour form and never a silent drop.
+        return text_row(f"Instruction prefix ({token}).")
     if identity_key == NO_CATALOG_ROW:
         # Byte identity identified the form and the catalog has no row for
         # it (issue #49: uops.info carries no AVX reg-reg VMOVAPD/VMOVUPS):
@@ -1777,6 +1800,8 @@ def _annotate_instruction(
             stats["recognized"] = stats.get("recognized", 0) + 1
 
     if record is None:
+        if rowless := _ROWLESS.get((line_isa or opts.isa, token)):
+            return text_row(rowless)
         if opts.unknown == "drop":
             return "", "", None
         if opts.unknown == "mark":

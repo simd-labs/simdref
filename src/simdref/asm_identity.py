@@ -1459,6 +1459,16 @@ def _reloc_branch_targets(text: str) -> str:
     return "".join(out)
 
 
+def _movi_byte(text: str) -> str:
+    """Spell the ``movi`` byte that gcc prints with 64 sign bits as a byte.
+
+    GNU as reads ``movi v0.16b, 0xfffffffffffffffb`` as ``0xfb``, llvm-mc rejects it.
+    """
+    if text.lstrip().startswith("movi") and "b," in text:
+        return text.replace("0xffffffffffffff", "0x")
+    return text
+
+
 def _probe_all_triples(lines: list[str], llvm_mc: str) -> dict[tuple[str, str], list[dict]]:
     """Probe every candidate triple, one llvm-mc run per triple.
 
@@ -1468,7 +1478,7 @@ def _probe_all_triples(lines: list[str], llvm_mc: str) -> dict[tuple[str, str], 
     """
     from concurrent.futures import ThreadPoolExecutor
 
-    lines = [_reloc_branch_targets(line) for line in lines]
+    lines = [_movi_byte(_reloc_branch_targets(line)) for line in lines]
     with ThreadPoolExecutor(max_workers=len(_ISA_CANDIDATES)) as pool:
         futures = {
             (arch, syntax): pool.submit(_probe_lines_split, lines, arch, syntax, llvm_mc)

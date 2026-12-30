@@ -13,6 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Other branches, calls and returns say what their cost depends on: `[depends on the target]`, or `if predicted` next to a model or vendor number. `loop` and `jrcxz` keep their measured number. Traps such as `int3`, `syscall`, `svc` and `ecall` show `depends on the handler`.
 - The `annotate` row without `--arch` shows latency and CPI ranges. The JSON record has them in `latency_min`, `latency_max`, `cpi_min` and `cpi_max`, and the branch label in `branch_cost`.
 - `isa llm` and `--json` give the low end of a CPI range in `cpi_min` and `tput_cpi_min`, and the branch label in `branch_cost`. `isa llm query ret --arch skylake` gives this label. Before, that list was empty.
+- `annotate` names the instructions of the RISC-V macros `call`, `tail`, `jump`, `la`, `la.tls.gd`, `la.tls.ie`, `lla` and of a wide `li`, such as `Macro: auipc, addi.` Before, it showed `??`, on 11 % of the lines of gcc output.
+- `annotate` reads the Arm `movi v0.16b, 0xfffffffffffffffb` of gcc as `0xfb`. It also has a text for the x86 `ffreep`. Before, both showed `??`.
 - 689 timings of the Neoverse cores show the value of the Arm guide where one guide group fits the form. Before, the LLVM model won: scalar `ssra` on `neoverse-n1` showed 2 cycles, and the guide has 4. Where the guide leaves a doubt, the LLVM value stays.
 - 125 Neoverse timings had the label of a guide group for other registers, such as an `ASIMD` group on an SVE form. They have the same value and the label `llvm-mca` now.
 
