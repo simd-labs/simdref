@@ -1783,6 +1783,8 @@ def build_catalog(
     *,
     status: Callable[[str], None] | None = None,
 ) -> Catalog:
+    from simdref.perf_sources.merge import fill_icelake_server
+
     emit = status or (lambda _msg: None)
     emit("Fetching Intel intrinsics data")
     intel_text, intel_source = fetch_intel_data()
@@ -1826,6 +1828,7 @@ def build_catalog(
     emit("Parsing instruction catalog")
     instructions = parse_uops_xml(uops_text)
     range_jcc_throughput(instructions)
+    fill_icelake_server(instructions)
     instructions.extend(parse_arm_instruction_payload(arm_a64_text))
     instructions.extend(parse_riscv_instruction_payload(riscv_instructions_text))
     instructions.extend(parse_ptx_instructions_payload(ptx_text))

@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from fractions import Fraction
 from functools import lru_cache
 import json
+import re
 from pathlib import Path
 from typing import Any, Iterable
 
@@ -18,6 +19,7 @@ from simdref.tablecols import mixed_number, strip_footnote
 # one from the highest-priority source.
 SOURCE_UOPS_INFO = "uops.info"
 SOURCE_INSTLATX64 = "instlatx64"
+SOURCE_ICL_SERVER = "uops.info ICL"  # server core with the numbers of the client core
 SOURCE_INTEL_GUIDE = "intel-guide"
 SOURCE_INTEL_OPTREF = "intel-optref"
 SOURCE_AMD_SWOPT = "amd-swopt"
@@ -28,6 +30,7 @@ SOURCE_LLVM_SCHEDULING = "llvm_scheduling"
 SOURCE_PRIORITY: tuple[str, ...] = (
     SOURCE_UOPS_INFO,
     SOURCE_INSTLATX64,
+    SOURCE_ICL_SERVER,
     SOURCE_INTEL_GUIDE,
     SOURCE_INTEL_OPTREF,
     SOURCE_AMD_SWOPT,
@@ -49,6 +52,7 @@ def _entry_rank(entry: dict[str, Any]) -> int | None:
 # instlatx64, intel-optref) is measured.
 _MODELED_SOURCES = frozenset(
     {
+        SOURCE_ICL_SERVER,
         SOURCE_INTEL_GUIDE,
         SOURCE_AMD_SWOPT,
         SOURCE_ARM_SWOPT,
@@ -212,6 +216,32 @@ def _fill_missing(winner: dict[str, Any], other: dict[str, Any]) -> dict[str, An
 
 # Cores that uops.info did not measure, with a measured core of the same ISA.
 _SAME_ISA = {"ZEN1": "ZEN+", "ICX": "ICL", "SLM": "AMT"}
+
+
+def fill_icelake_server(records: list[InstructionRecord]) -> None:
+    """Give Ice Lake server (ICX), which uops.info did not measure, the numbers of the client core (ICL).
+
+    Only the server core has the second 512-bit multiplier, on port 5. The
+    measured server cores SKX and EMR show which 512-bit forms use it.
+    """
+    for record in records:
+        client = record.arch_details.get("ICL")
+        if not client:
+            continue
+        slot = deepcopy(client) | {"source": SOURCE_ICL_SERVER, "source_kind": "modeled"}
+        measurement = slot.get("measurement") or {}
+        ports = measurement.get("ports") or ""
+        if "ZMM" in record.form and "*p05" not in ports:
+            servers = (record.arch_details.get(core) or {} for core in ("SKX", "EMR"))
+            server = next(
+                filter(None, (s.get("measurement", {}).get("ports") for s in servers)), ""
+            )
+            if "*p05" in server:
+                # The throughput of the client core is the one of port 0 alone.
+                slot["measurement"] = {
+                    k: v for k, v in measurement.items() if not k.startswith("TP")
+                } | {"ports": re.sub(r"\*p0\b", "*p05", ports)}
+        record.arch_details["ICX"] = slot
 
 
 def _measured_isas(records: list[InstructionRecord]) -> dict[str, set[str]]:

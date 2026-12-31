@@ -63,9 +63,9 @@ export.py   cli.py / lsp.py
 
 `perf_sources/merge.py` keeps one perf value per `arch_details[core]` slot. An incoming row replaces the existing entry only when its source ranks higher in `SOURCE_PRIORITY`:
 
-`uops.info > instlatx64 > intel-guide > intel-optref > amd-swopt > arm-swopt > llvm-mca > llvm_scheduling`
+`uops.info > instlatx64 > uops.info ICL > intel-guide > intel-optref > amd-swopt > arm-swopt > llvm-mca > llvm_scheduling`
 
-`_ingest_perf_sources` in `ingest_catalog.py` merges the llvm-mca rows first, then each vendored source through its module's `load_vendored()`. Entries with no `source` key are uops.info rows and take the top rank.
+`_ingest_perf_sources` in `ingest_catalog.py` merges the llvm-mca rows first, then each vendored source through its module's `load_vendored()`. Entries with no `source` key are uops.info rows and take the top rank. `fill_icelake_server` gives `ICX` the `ICL` rows as `uops.info ICL`, with port 5 added to the 512-bit forms that use it on the measured server cores.
 
 ## PDF enrichment
 

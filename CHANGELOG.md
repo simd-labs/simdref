@@ -5,6 +5,12 @@ All notable changes to `simdref` are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- `--arch ICX` gives a number and ports for the instructions that uops.info measured on Ice Lake client (`ICL`). Before, only the few forms of the Intel guide had numbers. The 512-bit forms that use the second multiplier of the server core have ports 0 and 5: `VFMADD231PD (ZMM, ZMM, ZMM)` gives `1*p05`, and `ICL` gives `1*p0`. The ports agree with the port counters of a Xeon Platinum 8362 for 41 of 41 instructions. The numbers have the label `modeled`. The change comes with the next catalog: run `isa update`.
+
 ## [0.0.25], 2026-12-31
 
 ### Added

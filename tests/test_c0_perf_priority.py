@@ -11,7 +11,7 @@ import unittest
 from simdref.models import InstructionRecord
 from simdref.perf_sources.amd_swopt import form_classes
 from simdref.perf_sources.cores import canonical_core_id, core_architecture
-from simdref.perf_sources.merge import PerfRow, merge_perf_rows
+from simdref.perf_sources.merge import PerfRow, fill_icelake_server, merge_perf_rows
 
 
 def _record(arch_details=None):
@@ -34,6 +34,51 @@ def _row(source, latency, *, kind="measured"):
         architecture="x86",
         latency=latency,
     )
+
+
+class TestIcelakeServer(unittest.TestCase):
+    def ports(self, form, **cores):
+        details = {
+            core: {"measurement": {"ports": p, "TP_loop": "1.00"}} for core, p in cores.items()
+        }
+        self.record = InstructionRecord(
+            mnemonic=form.split()[0],
+            form=form,
+            summary="",
+            architecture="x86",
+            arch_details=details,
+        )
+        fill_icelake_server([self.record])
+        return self.record.arch_details["ICX"]["measurement"]
+
+    # The port counters of a Xeon Platinum 8362 give these ports for the register forms.
+    def test_second_512_bit_multiplier(self):
+        fma = self.ports("VFMADD231PD (ZMM, ZMM, ZMM)", ICL="1*p0", SKX="1*p05", EMR="1*p05")
+        self.assertEqual(fma, {"ports": "1*p05"})
+        load = self.ports("VMULPD (ZMM, ZMM, M512)", ICL="1*p0+1*p23", SKX="1*p05+1*p23")
+        self.assertEqual(load, {"ports": "1*p05+1*p23"})
+        vnni = self.ports("VPDPBUSD (ZMM, ZMM, ZMM)", ICL="1*p0", EMR="1*p05")
+        self.assertEqual(vnni, {"ports": "1*p05"})
+        self.assertEqual(self.record.arch_details["ICL"]["measurement"]["ports"], "1*p0")
+
+    def test_other_forms_keep_the_client_numbers(self):
+        for form, client, server in (
+            ("VPSLLVD (ZMM, ZMM, ZMM)", "1*p0", "1*p0"),
+            ("VPERMT2PD (ZMM, ZMM, ZMM)", "1*p5", "1*p5"),
+            ("VDIVPD (ZMM, ZMM, ZMM)", "2*p0+1*p05", "2*p0+1*p05"),
+            ("VFMADD231PD (YMM, YMM, YMM)", "1*p01", "1*p01"),
+            ("VPSLLD (YMM, YMM, I8)", "1*p01", "1*p05"),
+        ):
+            self.assertEqual(
+                self.ports(form, ICL=client, SKX=server), {"ports": client, "TP_loop": "1.00"}
+            )
+
+    def test_the_intel_guide_gives_the_throughput_of_the_server(self):
+        self.ports("VFMADD231PD (ZMM, ZMM, ZMM)", ICL="1*p0", SKX="1*p05")
+        row = PerfRow("VFMADD231PD", "ICX", "intel-guide", "modeled", "test", "x86", cpi="0.5")
+        merge_perf_rows([self.record], [row])
+        measurement = self.record.arch_details["ICX"]["measurement"]
+        self.assertEqual((measurement["ports"], measurement["TP_loop"]), ("1*p05", "0.5"))
 
 
 class TestSourcePriority(unittest.TestCase):
