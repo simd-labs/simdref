@@ -151,14 +151,17 @@ def _port_name(ports: frozenset[str]) -> str:
     )
 
 
-def chain(code: list[dict[str, Any]]) -> tuple[float, list[tuple[dict[str, Any], float]]]:
-    """The least cycles of one iteration when only the dependencies count, and the instructions of the longest chain.
+def chain(
+    code: list[dict[str, Any]],
+) -> tuple[float, list[tuple[dict[str, Any], float]], float]:
+    """The least cycles of one iteration when only the dependencies count, the instructions of the longest chain,
+    and the longest path through one iteration that runs alone.
 
     The code runs *_ROUNDS* times on a machine without port limits. The growth per round is the answer.
     """
     ready: dict[str, float] = {}
     last: dict[str, Any] = {}  # result -> (record, cycles, link of the source)
-    half = 0.0
+    alone = half = 0.0
     written = {target for f in code for _, target, _ in f.get("flow") or []}
     # A store and a load are linked only when the address does not change in the loop.
     linked = [
@@ -181,6 +184,8 @@ def chain(code: list[dict[str, Any]]) -> tuple[float, list[tuple[dict[str, Any],
                     new[target] = at, (f, cycles, last.get(source))
             for target, (at, link) in new.items():
                 ready[target], last[target] = at, link
+        if step == 0:
+            alone = max(ready.values(), default=0.0)
         if step == _ROUNDS // 2 - 1:
             half = max(ready.values(), default=0.0)
     top = max(ready, key=ready.__getitem__, default="")
@@ -191,12 +196,12 @@ def chain(code: list[dict[str, Any]]) -> tuple[float, list[tuple[dict[str, Any],
         link = link[2]
     links.reverse()
     if least <= 0 or not links:
-        return 0.0, []
+        return 0.0, [], alone
     # One period of the chain: from an instruction in the middle to its next occurrence.
     middle = len(links) // 2
     first = links[middle][0]
     period = next((i for i in range(middle + 1, len(links)) if links[i][0] is first), len(links))
-    return least, links[middle:period]
+    return least, links[middle:period], alone
 
 
 def _address(text: str) -> set[str]:
@@ -280,7 +285,7 @@ def loops(
             continue
         throughput, part = throughput_minimum(body, [n / top for n in count], width)
         path = [f for f, n in zip(body, count) if n >= top / 2]
-        least, links = chain(path)
+        least, links, alone = chain(path)
         found.append(
             {
                 "first": body[0]["address"],
@@ -290,6 +295,7 @@ def loops(
                 "throughput_least_cycles": round(throughput, 2),
                 "throughput_part": part,
                 "chain_least_cycles": round(least, 2),
+                "path_least_cycles": round(alone, 2),
                 "chain": [
                     {"address": f["address"], "text": f["text"], "cycles": c} for f, c in links
                 ],
@@ -314,7 +320,8 @@ def text(code: list[dict[str, Any]], found: list[dict[str, Any]], core: str) -> 
         out.append(
             f"loop {_plain(loop['first'])}-{_plain(loop['last'])}: {loop['instructions']:g} instructions, {loop['uops']:g} micro-operations. "
             f"One iteration takes at least {loop['chain_least_cycles']:g} cycles for the longest dependency chain "
-            f"and {loop['throughput_least_cycles']:g} cycles for {loop['throughput_part']}."
+            f"and {loop['throughput_least_cycles']:g} cycles for {loop['throughput_part']}. "
+            f"From its first input to its last result it takes at least {loop['path_least_cycles']:g} cycles."
         )
         if loop["chain"]:
             out.append(

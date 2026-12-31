@@ -51,6 +51,7 @@ class LoopsTest(unittest.TestCase):
         ]
         (loop,) = loops.loops(code)
         self.assertEqual(loop["chain_least_cycles"], 3)
+        self.assertEqual(loop["path_least_cycles"], 5 + 4 + 3)
         self.assertEqual([c["text"].split()[0] for c in loop["chain"]], ["addsd"])
 
     def test_lea_takes_its_address_registers_into_the_chain(self):

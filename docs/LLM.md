@@ -77,15 +77,16 @@ The lines of the loop in a dot product:
       4    1 p01                2e addsd %xmm0,%xmm1
       1    1 p0156              32 cmp %rax,%rdx
       ?    1 p06                35 jne 20 <dot+0x20>
-loop 20-35: 6 instructions, 7 micro-operations. One iteration takes at least 4 cycles for the longest dependency chain and 1 cycles for p23.
+loop 20-35: 6 instructions, 7 micro-operations. One iteration takes at least 4 cycles for the longest dependency chain and 1 cycles for p23. From its first input to its last result it takes at least 14 cycles.
   chain: 2e addsd (4)
 ```
 
 - `11(4)`: 11 cycles from the slowest operand (here the memory), 4 cycles from the fastest register. `?`: no data.
 - The dependency chain has the instructions that wait for the iteration before. The other value is the busiest ports, the divider or the issue width. The larger value is the limit of the loop: here the chain, so two or more sums in parallel make the loop faster, and fewer instructions do not.
+- The last value is the longest path through one iteration that runs alone. When it is many times larger than the other two values, the core must work on many iterations at the same time, and the waiting instructions can fill its scheduler. Then put the same step of 4 to 8 elements side by side in the code.
 - A loop can take longer. Cache misses, wrong branch predictions, stores to different cache lines and a load that waits for a narrower store are not in the two values. When a measured time is much larger, look for these with `perf stat`.
 - `--runs FILE` has lines of `ADDRESS COUNT` (hexadecimal, decimal), for example the samples per address of `perf record -e instructions:u`. Code that runs less than half as often as the loop is then not in the chain, and counts for the ports with its share.
-- `--format json` gives `{"arch", "instructions", "loops"}`. Each instruction has `flow`: `[source, result, cycles]` for each pair of operands. Each loop has `chain_least_cycles`, `throughput_least_cycles`, `throughput_part`, `chain` and `not_known`.
+- `--format json` gives `{"arch", "instructions", "loops"}`. Each instruction has `flow`: `[source, result, cycles]` for each pair of operands. Each loop has `chain_least_cycles`, `path_least_cycles`, `throughput_least_cycles`, `throughput_part`, `chain` and `not_known`.
 - `no data, so both values can be too low` names the instructions without data, for example `call` and x87.
 - Give one function as input. A library of 20,000 instructions takes minutes.
 - Compiler output has no addresses. The line numbers of the input take their place.
