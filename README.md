@@ -93,6 +93,7 @@ error), 2 (no match or parser error), 3 (ambiguous):
 isa llm query vaddps --source-kind measured
 echo -e "_mm_add_ps\nVPADDD" | isa llm batch
 isa llm list --pattern "*gather*"
+objdump -d --disassemble=main prog | isa llm asm - --arch ICL   # text: costs, least cycles of each loop
 ```
 
 See [docs/LLM.md](docs/LLM.md) for the payload shape.
@@ -131,6 +132,7 @@ Commands
 | `isa install-manpages`  | Pre-generate man7 pages so plain `man vpaddd` works                     |
 | `isa llm query <q>`     | Strict lookup to JSON, NDJSON, or Markdown                              |
 | `isa llm batch`         | Resolve many queries from stdin in one invocation                       |
+| `isa llm asm <file>`    | Instruction costs and the least cycles of each innermost loop, for x86  |
 | `isa llm list`          | Write the FilterSpec or stream matching catalog entries                 |
 | `isa llm schema`        | Print the JSON schema for `llm` payloads                                |
 

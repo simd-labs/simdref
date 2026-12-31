@@ -1314,7 +1314,6 @@ def annotate(
 
     With no positional argument, launches the TUI on the Annotate tab."""
     from simdref.annotate import AnnotateOptions, annotate_stream
-    from simdref.asm_identity import _tool_path
 
     if input_path is None:
         ensure_runtime()
@@ -1407,12 +1406,7 @@ def annotate(
         track_positions=track_positions,
     )
 
-    if _tool_path("SIMDREF_LLVM_MC", "llvm-mc") is None:
-        err_console.print(
-            "[bold yellow]warning:[/bold yellow] llvm-mc is missing, so a row can name "
-            "another form of the instruction (set SIMDREF_LLVM_MC)",
-            style="yellow",
-        )
+    _warn_without_llvm_mc()
 
     stats: dict[str, int] = {}
     with open_db(SQLITE_PATH) as conn:
@@ -2311,6 +2305,66 @@ def llm_batch(
                         sort_keys=True,
                     )
                 )
+
+
+def _warn_without_llvm_mc() -> None:
+    from simdref.asm_identity import _tool_path
+
+    if _tool_path("SIMDREF_LLVM_MC", "llvm-mc") is None:
+        err_console.print(
+            "[bold yellow]warning:[/bold yellow] llvm-mc is missing, so a row can name "
+            "another form of the instruction (set SIMDREF_LLVM_MC)",
+            style="yellow",
+        )
+
+
+@llm_app.command("asm")
+def llm_asm(
+    source: typer.FileText = typer.Argument(
+        ..., errors="replace", help="x86 code from `objdump -d` or `gcc -S`, or '-' for stdin."
+    ),
+    arch: str = typer.Option(..., "--arch", help="The x86 core, for example MTL-P, ICL or ZEN4."),
+    runs: typer.FileText = typer.Option(
+        None,
+        "--runs",
+        help="Lines of `ADDRESS COUNT` (hexadecimal, decimal): how often each instruction ran.",
+    ),
+    fmt: str = typer.Option("text", "--format", "-F", help="Output format: text or json."),
+) -> None:
+    """Show the cost of each instruction, and the least cycles of each innermost loop."""
+    from simdref import loops
+    from simdref.annotate import AnnotateOptions, annotate_stream
+    from simdref.perf_sources.cores import ISSUE_WIDTH, core_architecture
+
+    core = _resolve_llm_arch_or_exit(arch)
+    if core_architecture(core) != "x86" or fmt not in ("text", "json"):
+        typer.echo("error: --arch takes an x86 core, and --format takes text or json", err=True)
+        raise typer.Exit(code=LLM_EXIT_USAGE)
+    try:
+        counts = {int(a, 16): float(n) for a, n in map(str.split, runs or ())}
+    except ValueError as exc:
+        typer.echo(f"error: --runs takes lines of `ADDRESS COUNT`: {exc}", err=True)
+        raise typer.Exit(code=LLM_EXIT_USAGE) from exc
+    ensure_runtime()
+    _warn_without_llvm_mc()
+    lines = source.readlines()
+    opts = AnnotateOptions(arch=core, docs=False, fmt="json", flow=True)
+    with open_db(SQLITE_PATH) as conn:
+        code = json.loads("".join(annotate_stream(lines, opts=opts, conn=conn)))
+    if not code:
+        typer.echo("error: no instructions in the input", err=True)
+        raise typer.Exit(code=LLM_EXIT_NO_MATCH)
+    for f in code:
+        f.setdefault("text", f["source"].split("\t")[-1].strip())
+    loops.place(code, lines)
+    if runs and not counts.keys() & {int(f["address"], 0) for f in code}:
+        typer.echo("error: no address of --runs is in the input", err=True)
+        raise typer.Exit(code=LLM_EXIT_USAGE)
+    found = loops.loops(code, counts, ISSUE_WIDTH.get(core))
+    if fmt == "json":
+        typer.echo(json.dumps({"arch": core, "instructions": code, "loops": found}))
+    else:
+        typer.echo(loops.text(code, found, core))
 
 
 @llm_app.command("schema")

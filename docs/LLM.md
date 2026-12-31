@@ -4,7 +4,7 @@
 
 The CLI ships as `isa` (short) and `simdref` (explicit). Same code. Examples use `isa`.
 
-Each subcommand gives stable JSON or NDJSON on stdout. Diagnostics go to stderr. Pipe stdout into `jq` or `json.loads`.
+Each subcommand gives stable JSON or NDJSON on stdout (`asm` gives text unless `--format json`). Diagnostics go to stderr. Pipe stdout into `jq` or `json.loads`.
 
 ## Subcommands
 
@@ -59,6 +59,37 @@ Each output record: `{"query": ..., "status": ..., "payload": {...}}`. `status` 
 
 Takes the same filter flags as `query` (no `--format`: output is always NDJSON).
 
+### `isa llm asm FILE`
+
+Reads x86 code from `objdump -d` or `gcc -S` (`-` for stdin). Gives the cost of each instruction on one core, then the least cycles of each innermost loop.
+
+```bash
+gcc -O2 -c dot.c && objdump -d dot.o | isa llm asm - --arch ICL
+```
+
+The lines of the loop in a dot product:
+
+```
+    lat uops ports         code for ICL
+      7    1 p23                20 movsd (%rdi,%rax,8),%xmm0
+  11(4)    2 p01+p23            25 mulsd (%rsi,%rax,8),%xmm0
+      1    1 p0156              2a add $0x1,%rax
+      4    1 p01                2e addsd %xmm0,%xmm1
+      1    1 p0156              32 cmp %rax,%rdx
+      ?    1 p06                35 jne 20 <dot+0x20>
+loop 20-35: 6 instructions, 7 micro-operations. One iteration takes at least 4 cycles for the longest dependency chain and 1 cycles for p23.
+  chain: 2e addsd (4)
+```
+
+- `11(4)`: 11 cycles from the slowest operand (here the memory), 4 cycles from the fastest register. `?`: no data.
+- The dependency chain has the instructions that wait for the iteration before. The other value is the busiest ports, the divider or the issue width. The larger value is the limit of the loop: here the chain, so two or more sums in parallel make the loop faster, and fewer instructions do not.
+- A loop can take longer. Cache misses, wrong branch predictions, stores to different cache lines and a load that waits for a narrower store are not in the two values. When a measured time is much larger, look for these with `perf stat`.
+- `--runs FILE` has lines of `ADDRESS COUNT` (hexadecimal, decimal), for example the samples per address of `perf record -e instructions:u`. Code that runs less than half as often as the loop is then not in the chain, and counts for the ports with its share.
+- `--format json` gives `{"arch", "instructions", "loops"}`. Each instruction has `flow`: `[source, result, cycles]` for each pair of operands. Each loop has `chain_least_cycles`, `throughput_least_cycles`, `throughput_part`, `chain` and `not_known`.
+- `no data, so both values can be too low` names the instructions without data, for example `call` and x87.
+- Give one function as input. A library of 20,000 instructions takes minutes.
+- Compiler output has no addresses. The line numbers of the input take their place.
+
 ### `isa llm list`
 
 No arguments: gives the full `FilterSpec` of ISA families, sub-ISAs, the category catalog:
@@ -80,18 +111,19 @@ JSON Schema for the `query` and `batch` payload shape, with `generated_at`, `sou
 
 ## Exit codes
 
-| Code | Meaning                                                                                   |
-| ---- | ----------------------------------------------------------------------------------------- |
-| `0`  | Match (intrinsic, instruction, minimum one search result).                                |
-| `1`  | Usage error: unknown value of a filter flag, empty query. Also: no readable catalog.      |
-| `2`  | Query correct, no catalog hit. The parser also exits 2 on a bad flag or missing argument. |
-| `3`  | Ambiguous: two or more entries have exactly the query as key, such as `nop` (Arm, x86).   |
-| `10` | Internal error (exception in resolution).                                                 |
+| Code | Meaning                                                                                                                            |
+| ---- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `0`  | Match (intrinsic, instruction, minimum one search result).                                                                         |
+| `1`  | Usage error: unknown value of a filter flag, empty query. Also: no readable catalog.                                               |
+| `2`  | Query correct, no catalog hit, or no instruction in the input of `asm`. The parser also exits 2 on a bad flag or missing argument. |
+| `3`  | Ambiguous: two or more entries have exactly the query as key, such as `nop` (Arm, x86).                                            |
+| `10` | Internal error (exception in resolution).                                                                                          |
 
 ## Skill recipe
 
 Agent loop on assembly or codegen:
 
+1. Find the limit of the hot loop: `objdump -d --disassemble=FUNCTION prog | isa llm asm - --arch ICL`. The next steps look for a replacement of the instructions in its chain or on its busiest port.
 1. Parse the assembly, pull mnemonics.
 1. Pre-filter: `isa llm list --pattern "VPADD*" --isa "AVX"`.
 1. Resolve in one batch, measured perf only: `printf '%s\n' "${mnemonics[@]}" | isa llm batch --source-kind measured`.

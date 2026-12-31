@@ -968,6 +968,19 @@ def _line_registers(record: InstructionRecord, operands: str) -> dict[str, str]:
 
     Empty when an operand of the line does not fit the form.
     """
+    if (found := line_operands(record, operands)) is None:
+        return {}
+    names, address, _ = found
+    return {idx: name for idx, name in names.items() if _full_register(name) not in address}
+
+
+def line_operands(
+    record: InstructionRecord, operands: str
+) -> tuple[dict[str, str], set[str], dict[str, str]] | None:
+    """``{idx: register}``, the registers of the address and ``{idx: text}`` of the memory operand.
+
+    None when an operand of the line does not fit the form.
+    """
     parts = _split_operands(operands)
     if "%" in operands:
         parts.reverse()  # AT&T lists the sources first.
@@ -985,27 +998,35 @@ def _line_registers(record: InstructionRecord, operands: str) -> dict[str, str]:
         if op.get("suppressed") != "1" and op.get("type") != "flags"
     ]
     tokens = _form_operand_tokens(record.form)
+    if explicit and explicit[-1].get("type") == "agen":
+        tokens.append("")  # The form of `lea` does not name the address.
     names = _implicit_reads(record)
     # "pblendvb %xmm0, %xmm1, %xmm2" spells the implicit register.
     while len(line) > len(tokens) and line[-1].lstrip("%").casefold() in names.values():
         line.pop()
+    if len(line) == len(tokens) - 1 and explicit[-1:] and explicit[-1].get("type") == "imm":
+        # The name has the immediate: "vcmpltps" is "vcmpps $1".
+        tokens.pop()
+        explicit.pop()
     if not len(line) == len(tokens) == len(explicit):
-        return {}
+        return None
     address: set[str] = set()
+    memory: dict[str, str] = {}
     for op, token, text in zip(explicit, tokens, line):
         name = text.lstrip("%").casefold()
         kind = op.get("type")
         if kind == "reg" and _takes_register(token, name):
             names[str(op["idx"])] = name
-        elif kind == "mem" and not text.startswith("$") and not _x86_reg_class(name):
+        elif kind in ("mem", "agen") and not text.startswith("$") and not _x86_reg_class(name):
             words = "".join(char if char.isalnum() else " " for char in name).split()
             address |= {_full_register(word) for word in words if _x86_reg_class(word)}
+            memory[str(op["idx"])] = name
         elif not (kind == "imm" and (text.startswith("$") or _is_number(text))):
-            return {}
+            return None
     for op in record.operand_details:
         if op.get("type") == "flags":
             names[str(op["idx"])] = "flags"
-    return {idx: name for idx, name in names.items() if _full_register(name) not in address}
+    return names, address, memory
 
 
 def _named_latencies(
@@ -1769,6 +1790,7 @@ class AnnotateOptions:
     unknown: str = "mark"  # "keep" | "drop" | "mark"
     fmt: str = "sa"  # "sa" | "md" | "json"
     track_positions: bool = False
+    flow: bool = False  # JSON only: the latency of each operand pair of the line
 
 
 # A generated suffix is only what the renderer itself emits: one of the
@@ -2091,6 +2113,17 @@ def _annotate_instruction(
     json_record["source"] = parsed.raw
     json_record["architecture"] = record.architecture
     json_record["isa"] = record.isa
+    if opts.flow:
+        from simdref import loops
+
+        details = record.arch_details.get(opts.arch) or {}
+        measurement = details.get("measurement") or {}
+        json_record["text"] = f"{parsed.mnemonic} {parsed.operands}".strip()
+        json_record["flow"] = loops.flow(record, parsed.operands, details)
+        json_record["divider"] = bool(measurement.get("div_cycles"))
+        json_record["slots"] = int(measurement.get("uops_retire_slots") or 1)
+        if "macro_fusible" in measurement:
+            json_record["macro_fusible"] = True
 
     if not annotation:
         # An identified row keeps its record without text; the line stays

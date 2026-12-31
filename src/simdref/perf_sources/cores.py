@@ -158,6 +158,17 @@ X86_CORES: tuple[CoreSpec, ...] = _specs(
 
 CANONICAL_CORES: tuple[CoreSpec, ...] = AARCH64_CORES + RISCV_CORES + X86_CORES
 
+# Micro-operations that the core issues in one cycle. Sources: uiCA microArchConfigs.py for SNB to RKL,
+# https://chipsandcheese.com/p/popping-the-hood-on-golden-cove for ADL-P, RPL and EMR,
+# https://chipsandcheese.com/2024/09/27/lion-cove-intels-p-core-roars/ for Redwood Cove and Lion Cove.
+# A loop of `nop` ran 5.7 in each cycle on Sapphire Rapids. A core that is not here has no known width.
+ISSUE_WIDTH: dict[str, int] = {
+    **dict.fromkeys(("SNB", "IVB", "HSW", "BDW", "SKL", "SKX", "KBL", "CFL", "CLX"), 4),
+    **dict.fromkeys(("ICL", "ICX", "TGL", "RKL"), 5),
+    **dict.fromkeys(("ADL-P", "RPL", "EMR", "MTL-P", "GNR"), 6),
+    **dict.fromkeys(("ARL-P", "LNL-P"), 8),
+}
+
 
 def _plain(name: str) -> str:
     """*name* without case and separators: ``Meteor-Lake``, ``meteor_lake`` and ``meteorlake`` are one name."""

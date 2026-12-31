@@ -15,6 +15,7 @@ src/simdref/
   search.py        Fuzzy ranking with intent detection
   filters.py       ISA family, sub-ISA, category and preset filters for CLI/TUI/export
   annotate.py      Assembly annotation with summaries and perf
+  loops.py         Dependency chain and port limits of x86 loops for `llm asm`
   asm_identity.py  Assembly line to catalog row through llvm-mc encodings
   asmline.py, catkey.py, operands.py  Text scanners for the operand matcher
   perf.py          Latency/throughput extraction helpers

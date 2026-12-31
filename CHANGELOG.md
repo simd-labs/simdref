@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `isa llm asm` reads x86 code from `objdump -d` or `gcc -S` and gives the least cycles of each innermost loop: from the longest dependency chain, and from the busiest ports, the divider or the issue width. On 400 generated loops on Sapphire Rapids, the median difference from the measured cycles was 8.6 %, and 13.7 % for `llvm-mca` 23. Of these loops, 3 ran more than 5 % faster than the limit, by less than 1 cycle.
+
 ### Fixed
 
 - `--arch` takes a core name with `-`, `_` or a space at each place: `meteor-lake` gives `MTL-P`.
