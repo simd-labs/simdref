@@ -721,6 +721,8 @@ def _search_runtime(
 # (schema-13 catalogs or missing tools); remove it at the schema-14 data
 # release with simdref-llvm-mc on PyPI as a required dependency
 def _find_instructions_fast(query: str):
+    from simdref.lsp import _lookup_mnemonic
+
     ensure_runtime()
     with open_db() as conn:
         exact = load_instruction_from_db(conn, query)
@@ -739,7 +741,7 @@ def _find_instructions_fast(query: str):
             )
             if hit is not None:
                 return [hit]
-        candidates = load_instructions_by_mnemonic_from_db(conn, mnemonic)
+        candidates, _ = _lookup_mnemonic(conn, mnemonic)
         if not candidates:
             return []
         # A whole title names one form. Without its marks it can name two.

@@ -5,6 +5,12 @@ All notable changes to `simdref` are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- `isa` and `isa llm query` find an x86 instruction by its AT&T name: `movzbl` gives `MOVZX` and `addq` gives `ADD`. Before, `isa movzbl` gave no result.
+
 ## [0.0.24], 2026-12-31
 
 ### Fixed

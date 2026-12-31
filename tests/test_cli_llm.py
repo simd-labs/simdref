@@ -246,6 +246,19 @@ class LlmSourceKindFilterTests(unittest.TestCase):
         rec = json.loads(lines[0])
         self.assertEqual(rec["status"], "match", rec)
 
+    def test_an_att_name_finds_the_intel_row(self):
+        # An exact name wins, so addw stays the RISC-V instruction.
+        for query, mnemonic in {
+            "movzbl": "MOVZX",
+            "movslq": "MOVSXD",
+            "addq": "ADD",
+            "cltq": "CDQE",
+            "addw": "addw",
+        }.items():
+            found = {item.mnemonic for item in cli._find_instructions_fast(query)}
+            self.assertEqual(found, {mnemonic}, query)
+        self.assertEqual(cli._find_instructions_fast("fooq"), [])
+
 
 def _slot(kind: str, latency: str) -> dict:
     return {"source_kind": kind, "latencies": [{"cycles": latency}], "measurement": {"TP": "1"}}
