@@ -29,16 +29,21 @@ class CoreIdTests(unittest.TestCase):
         self.assertEqual(canonical_core_id("neoverse-v3ae"), "neoverse-v3ae")
         self.assertEqual(canonical_core_id("V3AE"), "neoverse-v3ae")
 
+    def test_separators_do_not_count(self):
+        for name in ("meteorlake", "meteor-lake", "Meteor_Lake", "Meteor Lake"):
+            self.assertEqual(canonical_core_id(name), "MTL-P")
+        self.assertEqual(canonical_core_id("neoversev2"), "neoverse-v2")
+        self.assertIsNone(canonical_core_id("meteor"))
+
     def test_compact_table_reconstruction(self):
         """Row rebuild: triple from _TRIPLE, and aliases cover the canonical id."""
-        from simdref.perf_sources.cores import CANONICAL_CORES, _ALIAS_INDEX, _TRIPLE
+        from simdref.perf_sources.cores import CANONICAL_CORES, _TRIPLE, core_for
 
         for core in CANONICAL_CORES:
             self.assertEqual(core.llvm_triple, _TRIPLE[core.architecture])
             self.assertIn(core.canonical_id, core.aliases)
-            self.assertIs(_ALIAS_INDEX[core.canonical_id.casefold()], core)
             for alias in core.aliases:
-                self.assertIs(_ALIAS_INDEX[alias.casefold()], core)
+                self.assertIs(core_for(alias), core)
 
 
 class IntelGuideMappingTests(unittest.TestCase):

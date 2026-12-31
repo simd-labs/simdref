@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `--arch` takes a core name with `-`, `_` or a space at each place: `meteor-lake` gives `MTL-P`.
 - `isa annotate` gives `test $1,%bl` and `cmp $1,%bl` the row of a byte register. Before, they had the row of `AL`.
 - `isa` and `isa llm query` find an x86 instruction by its AT&T name: `movzbl` gives `MOVZX` and `addq` gives `ADD`. Before, `isa movzbl` gave no result.
 

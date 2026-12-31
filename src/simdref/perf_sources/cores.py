@@ -158,16 +158,20 @@ X86_CORES: tuple[CoreSpec, ...] = _specs(
 
 CANONICAL_CORES: tuple[CoreSpec, ...] = AARCH64_CORES + RISCV_CORES + X86_CORES
 
-_ALIAS_INDEX: dict[str, CoreSpec] = {}
-for _core in CANONICAL_CORES:
-    for _alias in _core.aliases:
-        _ALIAS_INDEX[_alias.casefold()] = _core
-    _ALIAS_INDEX[_core.canonical_id.casefold()] = _core
+
+def _plain(name: str) -> str:
+    """*name* without case and separators: ``Meteor-Lake``, ``meteor_lake`` and ``meteorlake`` are one name."""
+    return name.casefold().translate(dict.fromkeys(map(ord, "-_ ")))
+
+
+_ALIAS_INDEX: dict[str, CoreSpec] = {
+    _plain(a): core for core in CANONICAL_CORES for a in core.aliases
+}
 
 
 def core_for(name: str) -> CoreSpec | None:
     """Return the CoreSpec for *name* (canonical id or alias) or ``None``."""
-    return _ALIAS_INDEX.get(name.casefold()) if name else None
+    return _ALIAS_INDEX.get(_plain(name)) if name else None
 
 
 def canonical_core_id(name: str) -> str | None:
@@ -179,14 +183,14 @@ def canonical_core_id(name: str) -> str | None:
 def fallback_reason(requested: str) -> str | None:
     """Note suffix when *requested* borrows another core's rows, else ``None``."""
     for aliases, reason in FALLBACKS.values():
-        if requested.casefold() in aliases:
+        if _plain(requested) in map(_plain, aliases):
             return reason
     return None
 
 
 def core_architecture(canonical_id: str) -> str | None:
     """Return the architecture family (x86/aarch64/riscv) for a canonical id."""
-    core = _ALIAS_INDEX.get(canonical_id.casefold())
+    core = core_for(canonical_id)
     return core.architecture if core is not None else None
 
 
