@@ -1236,8 +1236,10 @@ def _operand_match_score(
 
     score = 0
     matched_slots = 0
-    for (kind, _), form_tok in zip(slots, form_tokens):
-        pair = _slot_token_score(form_tok, kind)
+    for (kind, name), form_tok in zip(slots, form_tokens):
+        # "TEST (AL, I8)" takes no other register than al.
+        other = name and form_tok in ("AL", "AX", "EAX", "RAX") and name != form_tok.casefold()
+        pair = 0 if other else _slot_token_score(form_tok, kind)
         score += pair
         if pair >= 10:
             matched_slots += 1

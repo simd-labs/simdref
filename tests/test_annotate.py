@@ -322,6 +322,13 @@ def test_pick_record_zero_idiom_picks_imm_zero_variant():
     assert picked.key == "XOR (R32, 0)"
 
 
+def test_pick_record_takes_an_accumulator_form_only_for_the_accumulator():
+    recs = [_xor_record("XOR (AL, I8)"), _xor_record("XOR_R0 (R8l, I8)")]
+    assert pick_record(recs, operands="$0x1,%bl") is recs[1]
+    assert pick_record(recs, operands="bl, 1") is recs[1]
+    assert pick_record(recs, operands="$0x1,%al") is recs[0]
+
+
 def test_pick_record_rejects_memory_form_when_no_mem_operand():
     # `xor %rax, %rax` must not resolve to a memory-destination form.
     recs = [
