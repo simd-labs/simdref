@@ -61,6 +61,22 @@ class LoopsTest(unittest.TestCase):
             "path: 10 movsd (5) -> 14 mulsd (4) -> 18 addsd (3)", loops.text(code, [loop], "ICL")
         )
 
+    def test_a_512_bit_instruction_closes_port_1_for_vectors(self):
+        def limit(*rows):
+            code = [row(4 * i, text, [ports], []) for i, (text, ports) in enumerate(rows)]
+            (loop,) = loops.loops([*code, jump(0x80, 0)])
+            return loop["throughput_least_cycles"], loop["throughput_part"]
+
+        add = [("vpaddd %ymm9,%ymm1,%ymm1", "1*p015")] * 6
+        shuffle = [("vpshufb %ymm9,%ymm1,%ymm1", "1*p15")] * 4
+        # The measured cycles on a Xeon w5-3435X are 2.00, 3.00, 3.00, 5.00 and 3.00.
+        self.assertEqual(limit(*add), (2, "p015"))
+        self.assertEqual(limit(*add[:5], ("vpaddd %zmm9,%zmm1,%zmm1", "1*p05")), (3, "p05"))
+        self.assertEqual(limit(*add, ("vmovdqu64 (%rsp),%zmm7", "1*p23A")), (3, "p05"))
+        self.assertEqual(limit(*shuffle, ("vpermb %zmm9,%zmm1,%zmm1", "1*p5")), (5, "p5"))
+        scalar = [("popcnt %r8,%r8", "1*p1")] * 3
+        self.assertEqual(limit(*scalar, *add[:3], ("vpaddd %zmm9,%zmm1,%zmm1", "1*p05")), (3, "p1"))
+
     def test_lea_takes_its_address_registers_into_the_chain(self):
         record = InstructionRecord(
             mnemonic="LEA",
