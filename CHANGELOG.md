@@ -5,6 +5,12 @@ All notable changes to `simdref` are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- `isa llm asm` names the instructions of the longest path through one iteration (`path` in the JSON output), with the cycles of each.
+
 ## [0.0.27], 2027-01-01
 
 ### Added

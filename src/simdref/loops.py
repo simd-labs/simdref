@@ -153,15 +153,16 @@ def _port_name(ports: frozenset[str]) -> str:
 
 def chain(
     code: list[dict[str, Any]],
-) -> tuple[float, list[tuple[dict[str, Any], float]], float]:
+) -> tuple[float, list[tuple[dict[str, Any], float]], list[tuple[dict[str, Any], float]]]:
     """The least cycles of one iteration when only the dependencies count, the instructions of the longest chain,
-    and the longest path through one iteration that runs alone.
+    and the instructions of the longest path through one iteration that runs alone.
 
     The code runs *_ROUNDS* times on a machine without port limits. The growth per round is the answer.
     """
     ready: dict[str, float] = {}
     last: dict[str, Any] = {}  # result -> (record, cycles, link of the source)
-    alone = half = 0.0
+    alone: list[tuple[dict[str, Any], float]] = []
+    half = 0.0
     written = {target for f in code for _, target, _ in f.get("flow") or []}
     # A store and a load are linked only when the address does not change in the loop.
     linked = [
@@ -185,16 +186,12 @@ def chain(
             for target, (at, link) in new.items():
                 ready[target], last[target] = at, link
         if step == 0:
-            alone = max(ready.values(), default=0.0)
+            alone = _links(last.get(max(ready, key=ready.__getitem__, default="")))
         if step == _ROUNDS // 2 - 1:
             half = max(ready.values(), default=0.0)
     top = max(ready, key=ready.__getitem__, default="")
     least = (ready.get(top, 0.0) - half) / (_ROUNDS - _ROUNDS // 2)
-    links, link = [], last.get(top)
-    while link:
-        links.append(link[:2])
-        link = link[2]
-    links.reverse()
+    links = _links(last.get(top))
     if least <= 0 or not links:
         return 0.0, [], alone
     # One period of the chain: from an instruction in the middle to its next occurrence.
@@ -202,6 +199,15 @@ def chain(
     first = links[middle][0]
     period = next((i for i in range(middle + 1, len(links)) if links[i][0] is first), len(links))
     return least, links[middle:period], alone
+
+
+def _links(link: Any) -> list[tuple[dict[str, Any], float]]:
+    """The instructions from the first one to *link*, with the cycles of each."""
+    links = []
+    while link:
+        links.append(link[:2])
+        link = link[2]
+    return links[::-1]
 
 
 def _address(text: str) -> set[str]:
@@ -295,10 +301,9 @@ def loops(
                 "throughput_least_cycles": round(throughput, 2),
                 "throughput_part": part,
                 "chain_least_cycles": round(least, 2),
-                "path_least_cycles": round(alone, 2),
-                "chain": [
-                    {"address": f["address"], "text": f["text"], "cycles": c} for f, c in links
-                ],
+                "path_least_cycles": round(sum(c for _, c in alone), 2),
+                "chain": _steps(links),
+                "path": _steps(alone),
                 "not_known": [
                     f["address"]
                     for f in path
@@ -308,6 +313,10 @@ def loops(
             }
         )
     return found
+
+
+def _steps(links: list[tuple[dict[str, Any], float]]) -> list[dict[str, Any]]:
+    return [{"address": f["address"], "text": f["text"], "cycles": c} for f, c in links]
 
 
 def text(code: list[dict[str, Any]], found: list[dict[str, Any]], core: str) -> str:
@@ -323,14 +332,15 @@ def text(code: list[dict[str, Any]], found: list[dict[str, Any]], core: str) -> 
             f"and {loop['throughput_least_cycles']:g} cycles for {loop['throughput_part']}. "
             f"From its first input to its last result it takes at least {loop['path_least_cycles']:g} cycles."
         )
-        if loop["chain"]:
-            out.append(
-                "  chain: "
-                + " -> ".join(
-                    f"{_plain(c['address'])} {c['text'].split()[0]} ({c['cycles']:g})"
-                    for c in loop["chain"]
+        for name in ("chain", "path"):
+            if steps := [c for c in loop[name] if c["cycles"]]:
+                out.append(
+                    f"  {name}: "
+                    + " -> ".join(
+                        f"{_plain(c['address'])} {c['text'].split()[0]} ({c['cycles']:g})"
+                        for c in steps
+                    )
                 )
-            )
         if loop["not_known"]:
             out.append(
                 "  no data, so both values can be too low: "
