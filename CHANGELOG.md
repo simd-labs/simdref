@@ -13,7 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- `isa llm asm` takes port 1 from the vector instructions of a loop with a 512-bit register, as Intel cores do. Before, the limit of a loop with 256-bit and 512-bit instructions was up to two times too low: five `vpaddd` with `ymm` and one with `zmm` need 3 cycles on a Xeon w5-3435X, and the limit was 2. Instructions of such a loop now have `p05` in place of `p015`.
+- `isa llm asm` takes port 1 from the vector instructions among the 128 instructions after one with a 512-bit register, as Intel cores do. Before, the limit of a loop with 256-bit and 512-bit instructions was up to two times too low: five `vpaddd` with `ymm` and one with `zmm` need 3 cycles on a Xeon w5-3435X, and the limit was 2. Such instructions now have `p05` in place of `p015`.
 
 ## [0.0.27], 2027-01-01
 

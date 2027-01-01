@@ -77,6 +77,26 @@ class LoopsTest(unittest.TestCase):
         scalar = [("popcnt %r8,%r8", "1*p1")] * 3
         self.assertEqual(limit(*scalar, *add[:3], ("vpaddd %zmm9,%zmm1,%zmm1", "1*p05")), (3, "p1"))
 
+    def test_port_1_opens_128_instructions_after_a_512_bit_instruction(self):
+        # Cycles on a Xeon w5-3435X for n ymm additions and one zmm addition in every P-th pass.
+        for n, every, measured, expected in (
+            (12, 1, 6.51, 6.5),
+            (12, 8, 6.05, 6.06),
+            (12, 256, 4.07, 4.0),
+            (48, 2, 24.24, 24.25),
+            (48, 8, 18.82, 16.04),
+            (96, 1, 48.51, 48.5),
+            (96, 256, 32.18, 32.0),
+        ):
+            with self.subTest(n=n, every=every):
+                text = ["vpaddd %ymm9,%ymm1,%ymm1"] * n + ["test %eax,%eax", "jne 0x1f8"]
+                code = [row(4 * i, t, ["1*p015"] * ("ymm" in t), []) for i, t in enumerate(text)]
+                code += [row(0x1F4, "vpaddd %zmm9,%zmm1,%zmm1", ["1*p05"], []), jump(0x1F8, 0)]
+                runs = {int(f["address"], 0): 1.0 for f in code} | {0x1F4: 1 / every}
+                (loop,) = loops.loops(code, runs)
+                self.assertAlmostEqual(loop["throughput_least_cycles"], expected, delta=0.01)
+                self.assertLess(expected, 1.005 * measured)
+
     def test_lea_takes_its_address_registers_into_the_chain(self):
         record = InstructionRecord(
             mnemonic="LEA",

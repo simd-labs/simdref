@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import re
 from bisect import bisect_left
 from collections import Counter
@@ -143,17 +144,21 @@ def throughput_minimum(
     return max(ports, (divider, "divider"), issue, key=lambda part: part[0])
 
 
-def _close_port_1(code: list[dict[str, Any]]) -> None:
-    """Take port 1 from the vector instructions of a loop that has a 512-bit register.
+def _close_port_1(code: list[dict[str, Any]], runs: list[float]) -> None:
+    """Take port 1 from the vector instructions that run soon after a 512-bit instruction.
 
     An Intel core does no vector work on port 1 while a 512-bit instruction waits, also a load or a store.
-    Measured on Ice Lake and Sapphire Rapids servers. Port 5 has a unit for each operation but the shift,
-    so the limit can be too low for a shift.
+    Measured on Ice Lake and Sapphire Rapids servers: it stays closed for 128 instructions, then it opens in steps.
+    Port 5 has a unit for each operation but the shift, so the limit can be too low for a shift.
     """
-    if not any("zmm" in f["text"] for f in code):
-        return
-    for f in code:
-        if re.search(r"[xyz]mm\d", f["text"]):
+    top = max(runs)
+    length = sum(runs) / top
+    since = math.inf  # instructions since the last 512-bit one
+    for f, n in [*zip(code, runs)] * 2:  # two times, because the pass before counts too
+        since += n / top
+        if n and "zmm" in f["text"]:
+            since = min(since, length * (top / n - 1))
+        if since <= 128 and re.search(r"[xyz]mm\d", f["text"]):
             p15 = "p05" if re.match(r"v?(add|sub)[sp]", f["mnemonic"]) else "p5"
             f["ports"] = [
                 re.sub(r"p015?\b", "p05", re.sub(r"p15\b", p15, part))
@@ -308,7 +313,7 @@ def loops(
         if not (top := max(count)):
             continue
         path = [f for f, n in zip(body, count) if n >= top / 2]
-        _close_port_1(path)
+        _close_port_1(body, count)
         throughput, part = throughput_minimum(body, [n / top for n in count], width)
         least, links, alone = chain(path)
         found.append(
