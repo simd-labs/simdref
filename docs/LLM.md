@@ -4,7 +4,7 @@
 
 The CLI ships as `isa` (short) and `simdref` (explicit). Same code. Examples use `isa`.
 
-Each subcommand gives stable JSON or NDJSON on stdout (`asm` gives text unless `--format json`). Diagnostics go to stderr. Pipe stdout into `jq` or `json.loads`.
+Each subcommand gives stable JSON or NDJSON on stdout (`op` gives text, and `asm` gives text unless `--format json`). Diagnostics go to stderr. Pipe stdout into `jq` or `json.loads`.
 
 ## Subcommands
 
@@ -59,6 +59,23 @@ Each output record: `{"query": ..., "status": ..., "payload": {...}}`. `status` 
 
 Takes the same filter flags as `query` (no `--format`: output is always NDJSON).
 
+### `isa llm op NAME...`
+
+Gives what an instruction or an intrinsic does: one line of summary, then the pseudocode of its vendor. `query` gives the cost.
+
+```bash
+isa llm op movzbl
+```
+
+```
+MOVZX (x86): Move With Zero-Extend.
+DEST := ZeroExtend(SRC);
+```
+
+- A name with more than one operation, such as `add` on x86, Arm and RISC-V, gives each of them. After five, only the names follow.
+- Arm publishes the pseudocode for the intrinsics. `isa llm op fmla` gives the operations of its intrinsics.
+- A name without an operation in the catalog, such as the AVX10.2 instructions, gives an error and the exit code 2. The other names of the call still give their operation.
+
 ### `isa llm asm FILE`
 
 Reads x86 code from `objdump -d` or `gcc -S` (`-` for stdin). Gives the cost of each instruction on one core, then the least cycles of each innermost loop.
@@ -112,13 +129,13 @@ JSON Schema for the `query` and `batch` payload shape, with `generated_at`, `sou
 
 ## Exit codes
 
-| Code | Meaning                                                                                                                            |
-| ---- | ---------------------------------------------------------------------------------------------------------------------------------- |
-| `0`  | Match (intrinsic, instruction, minimum one search result).                                                                         |
-| `1`  | Usage error: unknown value of a filter flag, empty query. Also: no readable catalog.                                               |
-| `2`  | Query correct, no catalog hit, or no instruction in the input of `asm`. The parser also exits 2 on a bad flag or missing argument. |
-| `3`  | Ambiguous: two or more entries have exactly the query as key, such as `nop` (Arm, x86).                                            |
-| `10` | Internal error (exception in resolution).                                                                                          |
+| Code | Meaning                                                                                                                                                             |
+| ---- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `0`  | Match (intrinsic, instruction, minimum one search result).                                                                                                          |
+| `1`  | Usage error: unknown value of a filter flag, empty query. Also: no readable catalog.                                                                                |
+| `2`  | Query correct, no catalog hit, no operation for a name of `op`, or no instruction in the input of `asm`. The parser also exits 2 on a bad flag or missing argument. |
+| `3`  | Ambiguous: two or more entries have exactly the query as key, such as `nop` (Arm, x86).                                                                             |
+| `10` | Internal error (exception in resolution).                                                                                                                           |
 
 ## Skill recipe
 

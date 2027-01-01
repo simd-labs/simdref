@@ -794,7 +794,7 @@ def _llm_intrinsic_payload(conn, intrinsic, cache: dict[str, object] | None = No
         "timing": timing,
         "source_kinds": sorted({entry["source_kind"] for entry in timing.values()}),
     }
-    operation = _intrinsic_operation_text(intrinsic)
+    operation = _operation_text(intrinsic.doc_sections)
     if operation:
         # Encodes algorithmic quirks (e.g. the bit-1 selector in
         # ``_mm_permutevar_pd``) that the one-line summary cannot convey.
@@ -813,15 +813,10 @@ def _intrinsic_timing(conn, intrinsic, cache: dict[str, object] | None = None) -
     )
 
 
-def _intrinsic_operation_text(intrinsic) -> str:
-    """Return the SDM-style ``Operation`` pseudocode for *intrinsic*, or ``""``.
-
-    Intel ingest stores it under ``doc_sections["Operation"]``; ARM ACLE under
-    ``doc_sections["ACLE Operation"]``. Both are pseudocode the LLM payload
-    needs to surface so callers can reason about behavior beyond the summary.
-    """
-    sections = getattr(intrinsic, "doc_sections", None) or {}
-    return (sections.get("Operation") or sections.get("ACLE Operation") or "").strip()
+def _operation_text(sections: dict[str, str]) -> str:
+    """Return the pseudocode of an entry, or ``""``. The name of its section depends on the vendor."""
+    names = ("Operation", "ACLE Operation", "Semantics")
+    return next((sections[name].strip() for name in names if sections.get(name)), "")
 
 
 def _llm_instruction_payload(item) -> dict:
@@ -2365,6 +2360,57 @@ def llm_asm(
         typer.echo(json.dumps({"arch": core, "instructions": code, "loops": found}))
     else:
         typer.echo(loops.text(code, found, core))
+
+
+def _operations(conn, name: str) -> dict[str, str]:
+    """Return ``{pseudocode: title}`` for each different operation of *name*; the key ``""`` is an entry without one.
+
+    Arm publishes the pseudocode of the intrinsics only, so an instruction
+    without its own text gets the ones of its linked intrinsics, at the end.
+    """
+    intrinsic = load_intrinsic_from_db(conn, name)
+    if intrinsic is None:
+        instructions = _find_instructions_fast(name)
+    else:
+        instructions = load_instructions_by_mnemonic_from_db(conn, name)
+    linked = dict.fromkeys(
+        other
+        for item in instructions
+        if not _operation_text(item.description)
+        for other in item.linked_intrinsics
+    )
+    texts: dict[str, str] = {}
+    if intrinsic is not None:
+        texts[_operation_text(intrinsic.doc_sections)] = f"{name}: {intrinsic.description}"
+    for item in instructions:
+        title = f"{item.mnemonic} ({item.architecture}): {item.summary}"
+        texts.setdefault(_operation_text(item.description), title)
+    for other in linked:
+        record = load_intrinsic_from_db(conn, other)
+        if record is not None:
+            texts.setdefault(_operation_text(record.doc_sections), f"{other}: {record.description}")
+    return texts
+
+
+@llm_app.command("op")
+def llm_op(
+    names: list[str] = typer.Argument(..., help="Names of instructions or intrinsics."),
+) -> None:
+    """Show what each instruction or intrinsic does: the pseudocode of its vendor."""
+    ensure_runtime()
+    failed = False
+    with open_db() as conn:
+        for name in names:
+            texts = _operations(conn, _clean_query(name))
+            untold = texts.pop("", f"{name}, which is not in the catalog")
+            for text, title in list(texts.items())[:5]:  # an Arm name can have hundreds
+                typer.echo(f"{title}\n{text}\n")
+            if more := [title.split(":")[0] for title in list(texts.values())[5:]]:
+                typer.echo(f"{len(more)} more operations of {name}: {' '.join(more[:40])}\n")
+            if not texts:
+                failed = True
+                typer.echo(f"error: no operation for {untold}", err=True)
+    raise typer.Exit(code=LLM_EXIT_NO_MATCH if failed else LLM_EXIT_MATCH)
 
 
 @llm_app.command("schema")

@@ -5,6 +5,12 @@ All notable changes to `simdref` are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- `isa llm op NAME...` gives what an instruction or an intrinsic does, as the pseudocode of its vendor. Arm instructions get the one of their intrinsics. Before, `isa llm query` gave the operation for intrinsics only.
+
 ## [0.0.26], 2026-12-31
 
 ### Added

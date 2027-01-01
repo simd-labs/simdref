@@ -430,3 +430,49 @@ class LlmFilterTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_op_gives_each_operation_and_an_error_for_a_name_without_one(tmp_path, monkeypatch):
+    def instruction(mnemonic, form, architecture="x86", operation="", linked=()):
+        return InstructionRecord(
+            mnemonic=mnemonic,
+            form=f"{mnemonic} ({form})",
+            summary="add",
+            architecture=architecture,
+            description={"Operation": operation} if operation else {},
+            linked_intrinsics=list(linked),
+        )
+
+    intrinsics = [
+        IntrinsicRecord(
+            name=f"vmla_{i}",
+            signature=f"void vmla_{i}(void)",
+            description="add",
+            header="x.h",
+            architecture="arm",
+            doc_sections={"ACLE Operation": f"V[d] = {i};"},
+        )
+        for i in range(7)
+    ]
+    instructions = [
+        instruction("PADDX", "XMM", operation="DEST := SRC;"),
+        instruction("PADDX", "YMM", operation="DEST := SRC;"),
+        instruction("MLAX", "D0", "arm", linked=[record.name for record in intrinsics]),
+        instruction("VNEWX", "ZMM"),
+    ]
+    path = tmp_path / "catalog.db"
+    build_sqlite(Catalog(intrinsics, instructions, [], "2026-01-01T00:00:00+00:00"), path)
+    monkeypatch.setattr(cli, "open_db", lambda: open_db(path))
+    monkeypatch.setattr(cli, "ensure_runtime", lambda: None)
+
+    arm = runner.invoke(app, ["llm", "op", "mlax"])
+    assert arm.exit_code == LLM_EXIT_MATCH, arm.output
+    assert [f"V[d] = {i};" in arm.stdout for i in range(7)] == [True] * 5 + [False] * 2
+    assert "2 more operations of mlax: vmla_5 vmla_6" in arm.stdout
+    assert "V[d] = 6;" in runner.invoke(app, ["llm", "op", "vmla_6"]).stdout
+
+    mixed = runner.invoke(app, ["llm", "op", "vnewx", "paddx", "nothing"])
+    assert mixed.exit_code == LLM_EXIT_NO_MATCH
+    assert mixed.stdout == "PADDX (x86): add\nDEST := SRC;\n\n"
+    assert "no operation for VNEWX (x86): add" in mixed.stderr
+    assert "no operation for nothing, which is not in the catalog" in mixed.stderr

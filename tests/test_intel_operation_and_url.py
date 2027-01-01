@@ -112,7 +112,7 @@ class LLMPayloadSurfacesNewFieldsTests(unittest.TestCase):
             header="arm_neon.h",
             doc_sections={"ACLE Operation": "for i in 0..3: r[i] = a[i] + b[i]"},
         )
-        self.assertIn("a[i] + b[i]", cli._intrinsic_operation_text(record))
+        self.assertIn("a[i] + b[i]", cli._operation_text(record.doc_sections))
 
 
 if __name__ == "__main__":
