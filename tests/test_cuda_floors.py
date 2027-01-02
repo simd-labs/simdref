@@ -120,6 +120,16 @@ class TestMinFloors:
         assert tool.min_floors([], {}, self.FLOORS, "700") == ("sm_70", "")
 
 
+def test_definition_line_states_what_the_definition_reads():
+    tool = _load_tool()
+    ops = ["mov.u32 d, %zq.x", "mov.u32 d, %zq.y"]
+    assert tool.definition_line("return f(a(), b());", ops) == (
+        "Reads the PTX special registers %zq.x, %zq.y."
+    )
+    assert tool.definition_line("return __zq((void *)p);", []) == "Returns __zq((void *)p)."
+    assert tool.definition_line("int a = 1; return a;", []) == ""
+
+
 def test_inline_asm_names_its_ptx_opcodes():
     tool = _load_tool()
     body = '__asm__("zq.sys.add.f32 {%0}, [%1];\\n\\t@p zq.wrap.b32 %0;" : "=f"(r) : "l"(p));'
@@ -150,6 +160,14 @@ def test_undocumented_row_shows_its_clang_definition(tmp_path, monkeypatch):
     tool.main()
     rows = parse_cuda_intrinsics_payload((tmp_path / "cuda_intrinsics.json").read_text())
     row = next(r for r in rows if r.name == "__zq")
+    variable = next(r for r in rows if r.name == "zqIdx.x")
+    assert variable.doc_sections == {
+        "Header definition": "__CUDA_DEVICE_BUILTIN(x, __nvvm_read_ptx_sreg_tid_x());"
+    }
+    assert row.description == "Returns a."
+    # A document without a sentence keeps the line of the definition.
+    apply_cuda_docs([variable], {}, {"guide": {"zqIdx.x": {"page": "https://docs.example/p"}}})
+    assert variable.description == "CUDA device intrinsic from __clang_cuda_builtin_vars.h."
     apply_cuda_docs([row], {}, {})
     assert row.doc_sections == {"Header definition": "int __zq(int a) {\n  return a;\n}"}
     assert row.url == f"{tool.HEADER_BASE}/__clang_cuda_math.h"
