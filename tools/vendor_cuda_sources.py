@@ -1177,6 +1177,18 @@ def _register_source(asm: str) -> str:
     return source if source == "WARP_SZ" or source[:1] == "%" else ""
 
 
+def definition_line(body: str, ptx_ops: list[str]) -> str:
+    """A summary that the clang definition states, else ""."""
+    registers = [op.split()[-1] for op in ptx_ops if " d, %" in op]
+    if registers and len(registers) == len(ptx_ops):
+        plural = "s" if len(registers) > 1 else ""
+        return f"Reads the PTX special register{plural} {', '.join(registers)}."
+    statement = " ".join(body.split()).removesuffix(";")
+    if statement.startswith("return ") and ";" not in statement:
+        return f"Returns {statement.removeprefix('return ')}."
+    return ""
+
+
 def td_record_links(text: str) -> tuple[dict[str, set[str]], int]:
     """Expand one .td document set into (int_nvvm_* -> PTX opcodes, records)."""
     records: list[dict] = []
@@ -1590,13 +1602,18 @@ def main() -> None:
         # A page without vendor documentation shows the clang definition.
         header_url = f"{HEADER_BASE}/{intr['header']}"
         definition = {}
-        if not intr.get("_is_macro") and not intr.get("_is_builtin_var"):
+        if intr.get("_is_builtin_var"):
+            field = name.partition(".")[2]
+            call = body.removeprefix("accessor: ")
+            definition["Header definition"] = f"__CUDA_DEVICE_BUILTIN({field}, {call});"
+        elif not intr.get("_is_macro"):
             definition["Header definition"] = f"{intr['signature']} {{\n  {body}\n}}"
 
         rec = {
             "name": name,
             "signature": intr["signature"],
-            "description": f"CUDA device intrinsic from {intr['header']}.",
+            "description": definition_line(body, ptx_ops)
+            or f"CUDA device intrinsic from {intr['header']}.",
             "header": intr["header"],
             "url": doc_url,
             "architecture": "cuda",
