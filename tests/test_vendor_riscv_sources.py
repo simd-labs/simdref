@@ -40,7 +40,7 @@ def test_spec_extensions_link_their_docs_page():
 
 
 def test_extension_without_docs_page_links_upstream_yaml(tmp_path):
-    # Zvdot4a8i is on no page of vendor/riscv/docs_pages.json.
+    # Zvdot4a8i is in no chapter of the ISA manual.
     path = tmp_path / "vdot4a.vv.yaml"
     path.write_text(
         "name: vdot4a.vv\n"
@@ -243,6 +243,56 @@ def test_pseudoinstruction_intrinsic_links_the_base_instruction(intrinsic, expec
 )
 def test_mask_suffix_is_the_end_of_the_name(infer, intrinsic, expected):
     assert infer(intrinsic) == expected
+
+
+MANUAL_VECTOR = """\
+=== Vector Fused Multiply-Add
+
+All four varieties of fused multiply-add are provided, and in two destructive forms.
+
+----
+# FP multiply-accumulate, overwrites addend
+vfmacc.vv vd, vs1, vs2, vm    # vd[i] = (vs1[i] * vs2[i]) + vd[i]
+vfmacc.vf vd, rs1, vs2, vm    # vd[i] = (f[rs1] * vs2[i]) + vd[i]
+
+# FP negate multiply-accumulate
+vfnmacc.vv vd, vs1, vs2, vm   # vd[i] = -(vs1[i] * vs2[i]) - vd[i]
+----
+"""
+
+MANUAL_CRYPTO = """\
+=== insn:vandn.vv[] instruction
+
+Synopsis::
+Bitwise And-Not
+
+Description::
+A bitwise and-not operation is performed.
+
+Operation::
+[source,sail]
+----
+function clause execute (VANDN(vs2)) = { RETIRE_SUCCESS }
+----
+"""
+
+
+def test_manual_gives_each_vector_page_its_own_line(tmp_path, monkeypatch):
+    source = tmp_path / "src" / "unpriv"
+    source.mkdir(parents=True)
+    (source / "vector-common.adoc").write_text(MANUAL_VECTOR)
+    (source / "zvbb.adoc").write_text(MANUAL_CRYPTO)
+    monkeypatch.setattr(vendor, "git_rev", lambda _repo: "c0ffee")
+    empty = {"summary": "", "description": "", "operation": ""}
+    rows = {m: {"mnemonic": m, **empty} for m in ("vfmacc.vf", "vandn.vv")}
+    vendor.add_manual(rows, tmp_path)
+    macc = rows["vfmacc.vf"]
+    assert macc["description"].startswith("All four varieties")
+    lines = [line for line in macc["operation"].splitlines() if not line.startswith("#")]
+    assert [line.split()[0] for line in lines] == ["vfmacc.vf"]
+    assert "(CC BY 4.0)" in macc["manual"] and "c0ffee/src/unpriv/" in macc["manual"]
+    assert rows["vandn.vv"]["summary"] == "Bitwise And-Not."
+    assert rows["vandn.vv"]["operation"].startswith("function clause execute")
 
 
 def test_all_of_extensions_are_all_listed(tmp_path):

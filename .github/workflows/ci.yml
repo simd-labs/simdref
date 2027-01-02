@@ -87,7 +87,7 @@ jobs:
       - name: Vendor RISC-V sources
         # The script clones the upstream repos when missing: unified-db
         # pinned on purpose: an upstream extension with no Operation text
-        # lowers the operation coverage gate (0.60, and 0.620 at this commit).
+        # lowers the operation coverage gate (0.90, and 0.925 at this commit).
         # coverage.yml follows upstream HEAD and reports the drift.
         env:
           RISCV_UDB_COMMIT: 4e8e4b3e1cdafcf9746b208adb23eb54630b5d08

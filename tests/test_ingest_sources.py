@@ -91,7 +91,6 @@ def _isolate_network(monkeypatch, *, raise_on_urls=(), responses=None):
     monkeypatch.setattr(src, "LOCAL_ARM_A64_ARCHIVES", [])
     monkeypatch.setattr(src, "LOCAL_RISCV_UNIFIED_DB_JSONS", [])
     monkeypatch.setattr(src, "LOCAL_RISCV_RVV_INTRINSICS_JSONS", [])
-    monkeypatch.setattr(src, "LOCAL_RISCV_DOCS_JSONS", [])
 
     responses = dict(responses or {})
 
@@ -243,49 +242,6 @@ def test_ptx_all_sources_unreachable_raises(monkeypatch):
     with pytest.raises(src.SourceUnavailableError) as err:
         src.fetch_ptx_isa_data()
     assert src.PTX_ISA_DOC_URL in str(err.value)
-
-
-# ---------------------------------------------------------------------------
-# Malformed input handling
-# ---------------------------------------------------------------------------
-
-
-def test_augment_riscv_unified_db_payload_handles_malformed_json():
-    # Invalid JSON → helper returns the input string unchanged.
-    bad = "{not json"
-    assert src._augment_riscv_unified_db_payload_with_docs(bad) == bad
-
-
-def test_augment_riscv_unified_db_payload_passes_through_non_dict():
-    # Valid JSON but not a dict → unchanged.
-    text = "[1, 2, 3]"
-    assert src._augment_riscv_unified_db_payload_with_docs(text) == text
-
-
-def test_augment_riscv_unified_db_payload_skips_if_docs_already_present():
-    text = json.dumps({"instructions": [], "docs_pages": {"x": "y"}})
-    assert src._augment_riscv_unified_db_payload_with_docs(text) == text
-
-
-def test_riscv_missing_semantics_urls_filters_non_docs_urls():
-    payload = {
-        "instructions": [
-            {
-                "description": {"Description": "ok", "Operation": "ok"},
-                "url": "https://docs.riscv.org/foo",
-            },
-            {
-                "description": {"Description": "", "Operation": ""},
-                "url": "https://docs.riscv.org/bar",
-            },
-            {
-                "description": {"Description": "", "Operation": ""},
-                "url": "https://example.com/other",
-            },
-        ]
-    }
-    urls = src._riscv_missing_semantics_urls(payload)
-    assert urls == ["https://docs.riscv.org/bar"]
 
 
 # ---------------------------------------------------------------------------
@@ -575,15 +531,16 @@ def test_vendor_script_without_roots_clones_into_a_temp_dir(tmp_path, monkeypatc
     monkeypatch.setattr(vendor, "ensure_git_repo", fake_ensure)
     monkeypatch.setattr(vendor, "git_rev", lambda _repo: "0" * 40)
     monkeypatch.setattr(vendor, "collect_base_instructions", lambda _root: {})
+    monkeypatch.setattr(vendor, "add_manual", lambda *_a: None)
     monkeypatch.setattr(vendor, "build_intrinsics_bundle", lambda *_a: ([], {}))
     monkeypatch.setattr(sys, "argv", ["vendor_riscv_sources.py", "--out-dir", str(tmp_path)])
     vendor.main()
-    assert len(seen) == 2
+    assert len(seen) == 3
     for root, parent_existed in seen:
         assert parent_existed  # the temp dir existed during the run
         assert root.parent != Path("/tmp")  # no fixed shared path such as /tmp/riscv-unified-db
         assert not root.parent.exists()  # and it was removed on exit
-    assert seen[0][0].parent == seen[1][0].parent
+    assert len({root.parent for root, _ in seen}) == 1
 
 
 def test_vendor_script_rejects_explicit_root_at_the_wrong_commit(tmp_path, monkeypatch):

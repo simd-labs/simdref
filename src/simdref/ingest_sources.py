@@ -163,9 +163,6 @@ LOCAL_RISCV_RVV_INTRINSICS_JSONS = [
     _REPO_ROOT / "vendor" / "riscv" / "rvv_intrinsics.json",
     _REPO_ROOT / "vendor" / "riscv" / "intrinsics.json",
 ]
-LOCAL_RISCV_DOCS_JSONS = [
-    _REPO_ROOT / "vendor" / "riscv" / "docs_pages.json",
-]
 LOCAL_PTX_BUNDLES = [
     _REPO_ROOT / "vendor" / "ptx" / "ptx_instructions.json",
 ]
@@ -349,72 +346,6 @@ def _read_local_text(
             url=str(text_path),
         )
     return None
-
-
-def _riscv_missing_semantics_urls(payload: dict) -> list[str]:
-    instructions = payload.get("instructions") or payload.get("records") or []
-    urls: list[str] = []
-    for item in instructions:
-        if not isinstance(item, dict):
-            continue
-        sections = item.get("description") or item.get("doc_sections") or item.get("sections") or {}
-        if not isinstance(sections, dict):
-            sections = {}
-        has_description = str(sections.get("Description") or "").strip()
-        has_operation = str(sections.get("Operation") or "").strip()
-        if has_description and has_operation:
-            continue
-        url = str(item.get("url") or item.get("reference_url") or "").strip()
-        if url.startswith("https://docs.riscv.org/"):
-            urls.append(url)
-    return list(dict.fromkeys(urls))
-
-
-def _augment_riscv_unified_db_payload_with_docs(text: str) -> str:
-    try:
-        payload = json.loads(text)
-    except Exception:
-        return text
-    if not isinstance(payload, dict):
-        return text
-    if payload.get("docs_pages"):
-        return text
-
-    docs_pages: dict[str, str] = {}
-    local_docs = _read_local_text(LOCAL_RISCV_DOCS_JSONS, "docs.riscv.org", "local-json")
-    if local_docs is not None:
-        try:
-            parsed = json.loads(local_docs[0])
-            if isinstance(parsed, dict):
-                docs_pages.update(
-                    {
-                        str(key).strip(): str(value).strip()
-                        for key, value in parsed.items()
-                        if str(key).strip() and str(value).strip()
-                    }
-                )
-        except Exception:
-            pass
-
-    for url in _riscv_missing_semantics_urls(payload):
-        if url in docs_pages:
-            continue
-        base = url.split("#", 1)[0]
-        if base in docs_pages:
-            docs_pages[url] = docs_pages[base]
-            continue
-        try:
-            page = _fetch_text(base)
-        except Exception:
-            continue
-        if page.strip():
-            docs_pages[base] = page
-            docs_pages[url] = page
-
-    if not docs_pages:
-        return text
-    payload["docs_pages"] = docs_pages
-    return json.dumps(payload)
 
 
 def _arm_acle_bundle_payload(
@@ -877,11 +808,11 @@ def fetch_arm_a64_data() -> tuple[str, SourceVersion]:
 def fetch_riscv_unified_db_data() -> tuple[str, SourceVersion]:
     local = _read_local_text(LOCAL_RISCV_UNIFIED_DB_JSONS, "riscv-unified-db", "local-json")
     if local is not None:
-        return _augment_riscv_unified_db_payload_with_docs(local[0]), local[1]
+        return local
     for url in RISCV_UNIFIED_DB_CANDIDATE_URLS:
         try:
             text = _fetch_text(url)
-            return _augment_riscv_unified_db_payload_with_docs(text), SourceVersion(
+            return text, SourceVersion(
                 source="riscv-unified-db",
                 version="live",
                 fetched_at=now_iso(),

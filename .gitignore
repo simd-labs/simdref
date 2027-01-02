@@ -1,12 +1,7 @@
 .venv/
 .uv-cache/
-# vendor/ is gitignored as it is locally regenerated — except the pinned
-# RISC-V docs snapshot, which is committed on purpose: CI validation must not
-# depend on the docs.riscv.org site being healthy mid-migration.
+# vendor/ is gitignored as it is locally regenerated.
 vendor/*
-!vendor/riscv/
-vendor/riscv/*
-!vendor/riscv/docs_pages.json
 !vendor/intel_guide/
 vendor/intel_guide/*
 !vendor/intel_guide/*.json

@@ -459,35 +459,6 @@ class SearchTests(unittest.TestCase):
         self.assertEqual(plain.instructions, ["vsub.vv"])
         self.assertEqual(masked.instructions, ["vsub.vv [masked]"])
 
-    def test_riscv_docs_html_enrichment_fills_missing_sections(self):
-        payload = {
-            "format": "riscv-unified-db-v1",
-            "instructions": [
-                {
-                    "mnemonic": "vslideup.vx",
-                    "form": "vslideup.vx",
-                    "summary": "Slide vector elements upward",
-                    "isa": ["V"],
-                    "url": "https://docs.riscv.org/reference/isa/unpriv/v-st-ext.html#vslideup-vx",
-                    "description": {},
-                }
-            ],
-            "docs_pages": {
-                "https://docs.riscv.org/reference/isa/unpriv/v-st-ext.html": """
-                    <html><body>
-                    <h2>Description</h2><p>Slides elements in <code>vs2</code> upward by the scalar offset.</p>
-                    <h2>Operation</h2><pre>vd[i + offset] = vs2[i]</pre>
-                    </body></html>
-                """
-            },
-        }
-        records = parse_riscv_instruction_payload(json.dumps(payload))
-        self.assertEqual(
-            records[0].description["Description"],
-            "Slides elements in vs2 upward by the scalar offset.",
-        )
-        self.assertIn("vd[i + offset] = vs2[i]", records[0].description["Operation"])
-
     def test_generic_sve_mapping_links_to_sve_form_only(self):
         catalog = build_fixture_catalog()
         intrinsic = find_intrinsic(catalog, "svadd")

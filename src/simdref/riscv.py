@@ -4,11 +4,9 @@ from __future__ import annotations
 
 import html
 import json
-from collections.abc import Iterator
 from typing import Any
 
 from simdref.catkey import normalize_isa as _normalize_isa
-from simdref.htmltext import strip_html, tag_at, tighten
 from simdref.models import InstructionRecord, IntrinsicRecord
 
 RISCV_RVV_INTRINSICS_PROJECT_URL = "https://github.com/riscv-non-isa/riscv-rvv-intrinsic-doc"
@@ -38,206 +36,6 @@ def _string_list(value: Any) -> list[str]:
     if isinstance(value, str):
         return [value.strip()] if value.strip() else []
     return []
-
-
-_RV_TAG_RULES = (
-    ("br", (), "\n"),
-    ("close", ("p",), "\n\n"),
-    ("tags", ("code", "span", "strong", "em"), ""),
-    ("tags", ("pre", "div", "section", "article", "ul", "ol", "li"), "\n"),
-)
-
-
-def _strip_tags(text: str) -> str:
-    clean = strip_html(text, _RV_TAG_RULES, generic=" ", ignorecase=True)
-    return tighten(html.unescape(clean).replace("\r", ""))
-
-
-def _find_ci(text: str, needle: str, pos: int) -> int:
-    low = needle.casefold()
-    span = len(needle)
-    for start in range(pos, len(text) - span + 1):
-        if text[start : start + span].casefold() == low:
-            return start
-    return -1
-
-
-def _heading_open(inner: str) -> bool:
-    return len(inner) >= 2 and inner[0].casefold() == "h" and inner[1] in "123456"
-
-
-def _heading_close(raw: str) -> bool:
-    return raw.casefold() in {"</h1>", "</h2>", "</h3>", "</h4>", "</h5>", "</h6>"}
-
-
-def _extract_html_section(doc: str, title: str) -> str:
-    needle = title.casefold()
-    probe = 0
-    while True:
-        hit = tag_at(doc, probe)
-        if hit is None:
-            return ""
-        start, end, inner = hit
-        if _heading_open(inner):
-            # The close sits where <h> + ws + title + ws ends, no scanning.
-            lead = end
-            while lead < len(doc) and doc[lead].isspace():
-                lead += 1
-            tail = lead + len(title)
-            if doc[lead:tail].casefold() == needle:
-                while tail < len(doc) and doc[tail].isspace():
-                    tail += 1
-                if _heading_close(doc[tail : tail + 5]):
-                    body_end = len(doc)
-                    scan = tag_at(doc, tail + 5)
-                    while scan is not None:
-                        if _heading_open(scan[2]):
-                            body_end = scan[0]
-                            break
-                        scan = tag_at(doc, scan[0] + 1)
-                    return _strip_tags(doc[tail + 5 : body_end])
-        probe = start + 1
-
-
-def _section_slice(doc: str, mnemonic: str) -> str:
-    lowered = doc.casefold()
-    needle = mnemonic.casefold()
-    index = lowered.find(needle)
-    if index < 0:
-        return ""
-    start = max(
-        doc.rfind('<div class="sect4">', 0, index),
-        doc.rfind('<div class="sect3">', 0, index),
-        doc.rfind('<div class="sect2">', 0, index),
-    )
-    if start < 0:
-        start = max(0, index - 4000)
-    end_candidates = [
-        candidate
-        for marker in ('<div class="sect4">', '<div class="sect3">', '<div class="sect2">')
-        if (candidate := doc.find(marker, index + len(needle))) >= 0
-    ]
-    end = min(end_candidates) if end_candidates else min(len(doc), index + 12000)
-    return doc[start:end]
-
-
-def _paragraph_texts(section: str) -> Iterator[str]:
-    open_lit = '<div class="paragraph">'
-    cursor = 0
-    while True:
-        start = _find_ci(section, open_lit, cursor)
-        if start < 0:
-            return
-        body_start = start + len(open_lit)
-        stop = _find_ci(section, "</div>", body_start)
-        if stop < 0:
-            return
-        yield section[body_start:stop]
-        cursor = stop + 6
-
-
-def _dt_operation_end(section: str) -> int | None:
-    probe = 0
-    while True:
-        hit = tag_at(section, probe)
-        if hit is None:
-            return None
-        start, end, inner = hit
-        if inner.casefold().startswith("dt"):
-            index = end
-            while index < len(section) and section[index].isspace():
-                index += 1
-            if section[index : index + 9].casefold() == "operation":
-                index += 9
-                while index < len(section) and section[index].isspace():
-                    index += 1
-                if section[index : index + 5].casefold() == "</dt>":
-                    return index + 5
-        probe = start + 1
-
-
-def _pre_block(section: str, pos: int) -> tuple[str, int] | None:
-    """First ``<pre[^>]*>(.*?)</pre>`` capture after pos, with its end."""
-    probe = pos
-    while True:
-        hit = tag_at(section, probe)
-        if hit is None:
-            return None
-        start, end, inner = hit
-        if inner.casefold().startswith("pre"):
-            stop = _find_ci(section, "</pre>", end)
-            if stop >= 0:
-                return section[end:stop], stop + 6
-        probe = start + 1
-
-
-def _listing_block(section: str, pos: int) -> tuple[str, int] | None:
-    """First ``<div class="listingblock">(.*?)</div>\\s*</div>`` capture."""
-    open_lit = '<div class="listingblock">'
-    while True:
-        start = _find_ci(section, open_lit, pos)
-        if start < 0:
-            return None
-        body_start = start + len(open_lit)
-        close = _find_ci(section, "</div>", body_start)
-        while close >= 0:
-            after = close + 6
-            while after < len(section) and section[after].isspace():
-                after += 1
-            if section[after : after + 6].casefold() == "</div>":
-                return section[body_start:close], after + 6
-            close = _find_ci(section, "</div>", close + 6)
-        pos = start + 1
-
-
-def _extract_instruction_section_semantics(doc: str, mnemonic: str) -> dict[str, str]:
-    section = _section_slice(doc, mnemonic)
-    if not section:
-        return {}
-
-    description = ""
-    for raw in _paragraph_texts(section):
-        text = _strip_tags(raw)
-        if not text:
-            continue
-        description = text
-        if mnemonic.casefold() in text.casefold():
-            break
-
-    operation = ""
-    op_end = _dt_operation_end(section)
-    if op_end is not None:
-        pre = _pre_block(section, op_end)
-        if pre is not None:
-            operation = _strip_tags(pre[0])
-    if not operation:
-        probe = 0
-        while True:
-            pre = _pre_block(section, probe)
-            if pre is None:
-                break
-            text = _strip_tags(pre[0])
-            if mnemonic.casefold() in text.casefold():
-                operation = text
-                break
-            probe = pre[1]
-    if not operation:
-        probe = 0
-        while True:
-            listing = _listing_block(section, probe)
-            if listing is None:
-                break
-            text = _strip_tags(listing[0])
-            if mnemonic.casefold() in text.casefold():
-                operation = text
-                break
-            probe = listing[1]
-    result: dict[str, str] = {}
-    if description:
-        result["Description"] = description
-    if operation:
-        result["Operation"] = operation
-    return result
 
 
 def _adoc_cells(line: str, separator: str) -> str:
@@ -322,68 +120,6 @@ def _normalize_sections(item: dict[str, Any]) -> dict[str, str]:
     return sections
 
 
-def _docs_page_map(payload: Any) -> dict[str, str]:
-    if not isinstance(payload, dict):
-        return {}
-    docs_pages = payload.get("docs_pages") or payload.get("doc_pages") or payload.get("docs")
-    if isinstance(docs_pages, dict):
-        return {
-            _string(key): _string(value)
-            for key, value in docs_pages.items()
-            if _string(key) and _string(value)
-        }
-    if isinstance(docs_pages, list):
-        mapped: dict[str, str] = {}
-        for item in docs_pages:
-            if not isinstance(item, dict):
-                continue
-            url = _string(item.get("url") or item.get("reference_url"))
-            page = _string(item.get("html") or item.get("content"))
-            if url and page:
-                mapped[url] = page
-        return mapped
-    return {}
-
-
-def _doc_candidates(url: str, docs_pages: dict[str, str]) -> list[str]:
-    if not url:
-        return []
-    base = url.split("#", 1)[0]
-    candidates = [url]
-    if base != url:
-        candidates.append(base)
-    return [candidate for candidate in candidates if candidate in docs_pages]
-
-
-def _instruction_semantics(
-    item: dict[str, Any], url: str, docs_pages: dict[str, str]
-) -> dict[str, str]:
-    sections = _normalize_sections(item)
-    if sections.get("Description") and sections.get("Operation"):
-        return sections
-    mnemonic = _string(
-        item.get("mnemonic") or item.get("name") or item.get("instruction") or item.get("syntax")
-    ).casefold()
-    for candidate in _doc_candidates(url, docs_pages):
-        page = docs_pages[candidate]
-        if not sections.get("Description"):
-            description = _extract_html_section(page, "Description")
-            if description:
-                sections["Description"] = description
-        if not sections.get("Operation"):
-            operation = _extract_html_section(page, "Operation")
-            if operation:
-                sections["Operation"] = operation
-        if not sections.get("Description") or not sections.get("Operation"):
-            extracted = _extract_instruction_section_semantics(page, mnemonic)
-            for key, value in extracted.items():
-                if not sections.get(key):
-                    sections[key] = value
-        if sections.get("Description") and sections.get("Operation"):
-            break
-    return sections
-
-
 def _normalize_policy(value: Any) -> str:
     normalized = _string(value).casefold().replace("-", "").replace("_", "")
     aliases = {
@@ -456,7 +192,6 @@ def _rv_encoding_rows(value: Any) -> list[list]:
 
 def parse_riscv_instruction_payload(text: str) -> list[InstructionRecord]:
     payload = json.loads(text)
-    docs_pages = _docs_page_map(payload)
     if isinstance(payload, dict) and payload.get("format") == "riscv-unified-db-v1":
         candidates = payload.get("instructions") or []
     elif isinstance(payload, list):
@@ -499,7 +234,7 @@ def parse_riscv_instruction_payload(text: str) -> list[InstructionRecord]:
             metadata.setdefault("mask_policy", mask_policy)
         if item.get("extension"):
             metadata.setdefault("extension", _string(item.get("extension")))
-        description = _instruction_semantics(item, url, docs_pages)
+        description = _normalize_sections(item)
         summary_text = _string(
             item.get("summary") or item.get("brief") or item.get("description_text")
         )
