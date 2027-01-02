@@ -15,6 +15,14 @@ Run `python tools/audit_coverage.py report` for live coverage. Snapshot at `docs
 - Cache: the `upstream-cache` GitHub release asset `intel-intrinsics.zip`. The `upstream-cache.yml` workflow updates it each day. The build reads it when no live source answers.
 - Gaps: none in the ~7k published intrinsics.
 
+### Intel Software Developer's Manual (SDM)
+
+- URL: <https://cdrdv2.intel.com/v1/dl/getContent/671200> (combined volumes, order number 325462).
+- Format: PDF. `src/simdref/pdfparse/intel.py` reads the description, operation, flags and exceptions of each instruction in volume 2.
+- License: no licence grant for a changed copy. Used under the removal-request policy in the README. Notice text: "No license (express or implied, by estoppel or otherwise) to any intellectual property rights is granted by this document, with the sole exception that a) you may publish an unmodified copy and b) code included in this document is licensed subject to the Zero-Clause BSD open source license (0BSD)". It also says: "No rights are granted to create modifications or derivatives of this document."
+- Refresh: several times per year. The URL has no version number.
+- Gaps: Intel describes APX and AVX10.2 in separate documents, which the build does not read.
+
 ### uops.info
 
 - URL: <https://uops.info/instructions.xml>.
@@ -29,7 +37,7 @@ Run `python tools/audit_coverage.py report` for live coverage. Snapshot at `docs
 
 - URL: <https://developer.arm.com/architectures/instruction-sets/intrinsics/data/intrinsics.json> plus the ACLE spec at <https://arm-software.github.io/acle/>.
 - Format: JSON, the canonical compiler-consumed version.
-- License: Arm Developer site terms. ACLE spec: Apache-2.0.
+- License: Arm Developer site terms for the JSON. The ACLE specification text is under CC-BY-SA-4.0 with a patent licence. Its data files in `tools/intrinsic_db` are under Apache-2.0.
 - Refresh: follows ACLE releases.
 - Outage: since 2026-12 the URL returns 404. The build then reads the JSON files in `vendor/arm/`, else the `upstream-cache` release asset `arm-intrinsics.zip`. A maintainer uploads that asset by hand from a good copy. No workflow refreshes it. The build log names the source.
 - Gaps: the build skips the 2,471 Helium (MVE) entries and the 68 entries with no SIMD set, such as MTE and MOPS. All Neon, SVE and SME entries are in the catalog.
@@ -38,7 +46,7 @@ Run `python tools/audit_coverage.py report` for live coverage. Snapshot at `docs
 
 - URL: AARCHMRS tarball on the Arm developer site.
 - Format: tar.gz of JSON machine-readable spec files.
-- License: Arm EULA for the machine-readable spec.
+- License: BSD 3-Clause, in `docs/notice.html` of the tarball. Arm also publishes a version of these files under a proprietary licence. The build does not use that version.
 - Refresh: follows the Arm architecture revision (yearly).
 - Gaps: none for A64. The build does not read the A32 and T32 instruction sets.
 
@@ -55,16 +63,16 @@ Run `python tools/audit_coverage.py report` for live coverage. Snapshot at `docs
 ### RVV intrinsics
 
 - URL: <https://github.com/riscv-non-isa/riscv-rvv-intrinsic-doc>, `auto-generated/intrinsics.json` and fallbacks.
-- Format: JSON, ~75k entries per release.
-- License: Apache-2.0.
+- Format: JSON, 77,285 entries.
+- License: CC BY 4.0 (`doc/preface.adoc`).
 - Refresh: follows RVV spec revisions.
 - Gaps: none against the vendored snapshot.
 
 ### RISC-V unified DB (instructions)
 
 - URL: <https://github.com/riscv-software-src/riscv-unified-db>, `generated/instructions.json` and fallbacks.
-- Format: JSON, ~700 instruction records, plus HTML pages from <https://docs.riscv.org/>.
-- License: Apache-2.0.
+- Format: JSON, 3,713 instruction records, plus HTML pages from <https://docs.riscv.org/>.
+- License: BSD-3-Clause-Clear for the instruction files.
 - Refresh: continuous.
 - Gaps: none against the vendored snapshot.
 - Corrections: `tools/vendor_riscv_sources.py` replaces the vector text that contradicts the RISC-V ISA manual.
@@ -78,8 +86,25 @@ Run `python tools/audit_coverage.py report` for live coverage. Snapshot at `docs
 - Format: one Sphinx HTML page. `tools/vendor_ptx_sources.py` downloads the page to `vendor/ptx/` and derives a JSON bundle from it. simdref reads the bundle, and then the HTML cache, and then the live page.
 - License: no license grant. NVIDIA grants no license under its IP rights. Notice text (PDF chapter 14 Notices, and the page footer): "Reproduction of information in this document is permissible only if approved in advance by NVIDIA in writing, reproduced without alteration...".
 - Refresh: follows PTX ISA releases. The fetch recipe lives in `src/simdref/ingest_sources.py`.
-- Stored data: a fetch recipe and derived fields only. The derived fields are instruction op names, syntax template grammar, qualifier tokens, PTX ISA versions, `sm_XX` floors, and simdref-generated summaries. The repo stores no document prose. The `.gitignore` rule `vendor/*` keeps the `vendor/ptx/` download cache out of the repo.
+- Stored data: the repo holds the fetch recipe and no document text. The released catalog holds the text of each instruction section: syntax, description, semantics, notes and examples. The `.gitignore` rule `vendor/*` keeps the `vendor/ptx/` download cache out of the repo.
+- Used under the removal-request policy in the README.
 - Perf data: none. llvm-mca holds no scheduling model for the PTX target, and the document publishes no latency or throughput numbers.
+
+## CUDA
+
+### Clang CUDA headers
+
+- URL: <https://github.com/llvm/llvm-project>, tag `llvmorg-23.1.4`, `clang/lib/Headers/__clang_cuda_*.h` and the NVPTX `.td` files.
+- Format: C++ headers and TableGen files. `tools/vendor_cuda_sources.py` takes the function names, the signatures and the links to PTX instructions from them.
+- License: Apache-2.0 WITH LLVM-exception.
+- Refresh: the tool pins the LLVM tag.
+
+### NVIDIA CUDA documentation
+
+- URL: <https://docs.nvidia.com/cuda/cuda-math-api/>, <https://docs.nvidia.com/cuda/cuda-programming-guide/>, <https://docs.nvidia.com/cuda/archive/12.8.0/cuda-c-programming-guide/index.html>, <https://docs.nvidia.com/cuda/libdevice-users-guide/>.
+- Format: HTML pages. `src/simdref/cuda_docs.py` reads them for the function descriptions and the error bounds.
+- License: no licence grant. Used under the removal-request policy in the README. Notice text (<https://docs.nvidia.com/cuda/cuda-programming-guide/notices.html>): "Reproduction of information in this document is permissible only if approved in advance by NVIDIA in writing, reproduced without alteration...".
+- Refresh: follows CUDA releases.
 
 ## Microarchitectural perf data
 

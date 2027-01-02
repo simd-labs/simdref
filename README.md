@@ -173,7 +173,7 @@ Each perf row carries a `(measured, <core>)` or `(modeled, <core>)` tag.
 
 ### Removal requests
 
-Some sources in [`docs/SOURCES.md`](docs/SOURCES.md) do not state a licence. If you own one of these sources and want simdref to stop using it, open an issue at <https://github.com/simd-labs/simdref/issues>. The maintainers then remove the data and the links from the next release.
+Some sources in [`docs/SOURCES.md`](docs/SOURCES.md) do not state a licence, or do not permit copies of their text. If you own one of these sources and want simdref to stop using it, open an issue at <https://github.com/simd-labs/simdref/issues>. The maintainers then remove the data and the links from the next release.
 
 ### Scope
 
