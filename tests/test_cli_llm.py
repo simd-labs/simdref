@@ -476,3 +476,30 @@ def test_op_gives_each_operation_and_an_error_for_a_name_without_one(tmp_path, m
     assert mixed.stdout == "PADDX (x86): add\nDEST := SRC;\n\n"
     assert "no operation for VNEWX (x86): add" in mixed.stderr
     assert "no operation for nothing, which is not in the catalog" in mixed.stderr
+
+
+def test_op_of_an_rvv_intrinsic_is_the_operation_of_its_instruction(tmp_path, monkeypatch):
+    instruction = InstructionRecord(
+        mnemonic="vadd.vv",
+        form="vadd.vv",
+        summary="add",
+        architecture="riscv",
+        description={"Operation": "vd = vs2 + vs1;"},
+    )
+    intrinsic = IntrinsicRecord(
+        name="__riscv_vadd",
+        signature="void __riscv_vadd(void)",
+        description="vadd.vv: add",
+        header="riscv_vector.h",
+        architecture="riscv",
+        instructions=["vadd.vv"],
+        doc_sections={"Notes": "No policy suffix: unmasked, tail agnostic."},
+    )
+    path = tmp_path / "catalog.db"
+    build_sqlite(Catalog([intrinsic], [instruction], [], "2026-01-01T00:00:00+00:00"), path)
+    monkeypatch.setattr(cli, "open_db", lambda: open_db(path))
+    monkeypatch.setattr(cli, "ensure_runtime", lambda: None)
+
+    result = runner.invoke(app, ["llm", "op", "__riscv_vadd"])
+    assert result.exit_code == LLM_EXIT_MATCH, result.output
+    assert result.stdout == "vadd.vv (riscv): add\nvd = vs2 + vs1;\n\n"

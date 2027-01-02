@@ -2373,6 +2373,9 @@ def _operations(conn, name: str) -> dict[str, str]:
         instructions = _find_instructions_fast(name)
     else:
         instructions = load_instructions_by_mnemonic_from_db(conn, name)
+    # An RVV intrinsic has no pseudocode of its own: its instruction has it.
+    if intrinsic is not None and intrinsic.architecture == "riscv":
+        instructions = linked_instruction_records(None, intrinsic, conn)
     linked = dict.fromkeys(
         other
         for item in instructions

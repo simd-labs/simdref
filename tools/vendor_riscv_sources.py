@@ -71,9 +71,51 @@ PSEUDO_INSTRUCTIONS = {
     "vmsgtu.vv": "vmsltu.vv",
     "vncvt.x.x.w": "vnsrl.wx",
     "vneg.v": "vrsub.vx",
+    "vabs.v": "vabd.vx",
     "vnot.v": "vxor.vi",
     "vwcvt.x.x.v": "vwadd.vx",
     "vwcvtu.x.x.v": "vwaddu.vx",
+}
+# Intrinsic names that differ from the mnemonic. The BF16 source selects the instruction.
+INTRINSIC_NAMES = {
+    "vfncvt.sat.f.f.w": "vfncvtbf16.sat.f.f.w",
+    "vsetvl": "vsetvli",
+    "vsetvlmax": "vsetvli",
+}
+# Pseudo intrinsics of the RVV intrinsic specification: the name part, then what each does.
+PSEUDO_INTRINSICS = {
+    "vreinterpret": "Reads the same register bits as another type. Makes no instruction.",
+    "vundefined": "Returns an unspecified value, to initialize a variable or to pass to vset "
+    "or vcreate. Makes no instruction.",
+    "vget": "Returns the register group at a constant index of a larger group or tuple. No "
+    "fixed instruction: the compiler emits zero or more.",
+    "vset": "Returns the larger group or tuple with the register group at a constant index "
+    "replaced. No fixed instruction: the compiler emits zero or more.",
+    "vcreate": "Builds a larger group or tuple from the arguments, like one vset for each.",
+    "vlmul_trunc": "Returns the register group at index 0 of a larger group, like vget.",
+    "vlmul_ext": "Returns a larger register group that holds the source at index 0, like vset.",
+    "vlenb": "Returns the vlenb CSR, the vector register length in bytes, with a csrr instruction.",
+    "vsetvl": "Returns the vl for an AVL, at the element width and LMUL of the name. "
+    "Usually vsetvli or vsetivli; the compiler can omit it.",
+    "vsetvlmax": "Returns VLMAX for the element width and LMUL of the name. Usually vsetvli; "
+    "the compiler can omit it.",
+}
+EXPANDED_PSEUDO = {
+    "vmsge_vx": "vmsge.vx has no single instruction: the assembler expands it to vmslt.vx "
+    "and mask operations.",
+    "vmsgeu_vx": "vmsgeu.vx has no single instruction: the assembler expands it to vmsltu.vx "
+    "and mask operations.",
+}
+POLICY_TEXT = {
+    "": "No policy suffix: unmasked, tail agnostic.",
+    "tu": "_tu: unmasked, tail undisturbed. The tail elements keep the values of vd.",
+    "m": "_m: masked by vm, tail agnostic, mask agnostic.",
+    "tum": "_tum: masked by vm, tail undisturbed, mask agnostic. "
+    "The tail elements keep the values of vd.",
+    "mu": "_mu: masked by vm, tail agnostic, mask undisturbed. "
+    "The masked-off elements keep the values of vd.",
+    "tumu": "_tumu: masked by vm, tail undisturbed, mask undisturbed. "
+    "The tail and masked-off elements keep the values of vd.",
 }
 
 
@@ -583,7 +625,8 @@ def build_instruction_lookup(
     base_instructions: dict[str, dict[str, object]],
 ) -> list[tuple[str, str]]:
     names = {mnemonic: mnemonic for mnemonic in base_instructions}
-    names |= {p: real for p, real in PSEUDO_INSTRUCTIONS.items() if real in base_instructions}
+    aliases = PSEUDO_INSTRUCTIONS | INTRINSIC_NAMES
+    names |= {p: real for p, real in aliases.items() if real in base_instructions}
     lookup = {(name.replace(".", "_"), mnemonic) for name, mnemonic in names.items()}
     return sorted(lookup, key=lambda item: (-len(item[0]), item[0]))
 
@@ -598,6 +641,122 @@ def infer_instruction_mnemonic(name: str, lookup: list[tuple[str, str]]) -> str:
         if stem == mangled or stem.startswith(mangled + "_"):
             return mnemonic
     return ""
+
+
+def _name_part(stem: str, parts: dict[str, str]) -> str:
+    return next((p for p in parts if stem == p or stem.startswith(p + "_")), "")
+
+
+def _prototype(signature: str) -> tuple[str, tuple[str, ...]]:
+    """(return type, argument types) of one C prototype."""
+    head, _, arguments = signature.partition("(")
+    types = (a.strip().rpartition(" ")[0] for a in arguments.rstrip(");").split(","))
+    return head.split()[0], tuple(types)
+
+
+def _overloads(short: str, explicit: str) -> bool:
+    """Whether the overloaded name ``short`` drops only operand and type parts of ``explicit``."""
+    first, *rest = short.split("_")
+    head, *tail = explicit.split("_")
+    modifiers = {"sat", "rod", "rtz"}
+    if head != first or modifiers & set(rest) != modifiers & set(tail):
+        return False
+    remaining = iter(tail)
+    return all(any(t == part or t.startswith(part + "m") for t in remaining) for part in rest)
+
+
+def intrinsic_mnemonics(
+    entries: dict[str, dict[str, object]], lookup: list[tuple[str, str]]
+) -> dict[str, list[str]]:
+    """``intrinsic name -> mnemonics``.
+
+    An overloaded name has no operand part. Its prototypes are those of explicit
+    intrinsics, and these name the instructions.
+    """
+    found: dict[str, list[str]] = {}
+    explicit: dict[tuple, list[tuple[str, str]]] = defaultdict(list)
+    overloaded = []
+    for name, entry in entries.items():
+        stem = name.removeprefix("__riscv_")
+        if _name_part(stem, PSEUDO_INTRINSICS) not in ("", "vsetvl", "vsetvlmax"):
+            found[name] = []
+        elif "overloaded" in str(entry["path"]):
+            overloaded.append(name)
+        else:
+            mnemonic = infer_instruction_mnemonic(name, lookup)
+            found[name] = [mnemonic] if mnemonic else []
+            for signature in entry["signatures"]:
+                key = (infer_intrinsic_policy(name)[0], _prototype(signature))
+                explicit[key].append((stem, mnemonic))
+    for name in overloaded:
+        # The policy only: an overloaded name has no _m suffix.
+        policy = infer_intrinsic_policy(name)[0]
+        stem = name.removeprefix("__riscv_")
+        for suffix in (*POLICY_SUFFIXES, "_m", "_rm"):
+            stem = stem.removesuffix(suffix)
+        matches = {
+            mnemonic
+            for signature in entries[name]["signatures"]
+            for other, mnemonic in explicit.get((policy, _prototype(signature)), [])
+            if mnemonic and _overloads(stem, other)
+        }
+        found[name] = sorted(matches)
+    return found
+
+
+def intrinsic_text(
+    name: str,
+    signatures: list[str],
+    mnemonics: list[str],
+    base_instructions: dict[str, dict[str, object]],
+    overloaded: bool,
+) -> tuple[str, str, str]:
+    """(description, semantics, specification anchor) of one intrinsic."""
+    stem = name.removeprefix("__riscv_")
+    if pseudo := _name_part(stem, PSEUDO_INTRINSICS):
+        text = PSEUDO_INTRINSICS[pseudo]
+        return text, text, f"pseudo-{pseudo}"
+    suffix = next((s.removeprefix("_") for s in (*POLICY_SUFFIXES, "_m") if stem.endswith(s)), "")
+    returned, _ = _prototype(signatures[0])
+    arguments = " ".join(signatures).replace(",", " ").replace(")", " ").split()
+    # A store or a scalar result has no destination register group, so no tail.
+    if returned.startswith("v") and returned != "void":
+        lines = [POLICY_TEXT[suffix]]
+    else:
+        lines = ["_m: masked by vm." if suffix == "m" else "Unmasked."]
+    anchor = "policy-and-masked-naming-scheme"
+    if "frm" in arguments:
+        lines.append("_rm: frm sets the floating-point rounding mode (__RISCV_FRM_*).")
+        anchor = "explicit-frm"
+    if "vxrm" in arguments:
+        lines.append("vxrm sets the fixed-point rounding mode (__RISCV_VXRM_*).")
+    if "*new_vl" in arguments:
+        lines.append("new_vl receives the vl that the fault-only-first load leaves.")
+    if any("seg" in m for m in mnemonics):
+        lines.append("Segment access: each field has its own register group, held in a tuple.")
+    if overloaded and len(mnemonics) > 1:
+        lines.append("Overloaded name: the argument types select the instruction.")
+
+    if expanded := _name_part(stem, EXPANDED_PSEUDO):
+        description = EXPANDED_PSEUDO[expanded]
+    elif not mnemonics:
+        description = "The RISC-V unified database has no instruction for this intrinsic."
+    elif len(mnemonics) > 1:
+        description = f"Overloaded intrinsic for {', '.join(mnemonics)}."
+    else:
+        mnemonic = mnemonics[0]
+        alias = next(
+            (
+                p
+                for p, real in PSEUDO_INSTRUCTIONS.items()
+                if real == mnemonic and _name_part(stem, {p.replace(".", "_"): ""})
+            ),
+            "",
+        )
+        label = f"{alias} (pseudoinstruction of {mnemonic})" if alias else mnemonic
+        summary = str(base_instructions[mnemonic]["summary"])
+        description = f"{label}: {summary}" if summary else f"{label}."
+    return description, "\n".join(lines), anchor
 
 
 def synthesize_instruction_records(
@@ -646,26 +805,26 @@ def build_intrinsics_bundle(
 ) -> tuple[list[dict[str, object]], dict[str, set[tuple[str, str]]]]:
     lookup = build_instruction_lookup(base_instructions)
     entries = collect_intrinsic_entries(rvv_root)
+    linked = intrinsic_mnemonics(entries, lookup)
     variant_requests: dict[str, set[tuple[str, str]]] = defaultdict(set)
     records: list[dict[str, object]] = []
 
     for name in sorted(entries):
         entry = entries[name]
         signatures = sorted(entry["signatures"])
-        signature = signatures[0]
         policy, masking = infer_intrinsic_policy(name)
-        mnemonic = infer_instruction_mnemonic(name, lookup)
-        matched_instruction = base_instructions.get(mnemonic) if mnemonic else None
-        isa = infer_intrinsic_isa(Path(str(entry["path"])), matched_instruction)
+        mnemonics = linked[name]
+        matched = base_instructions[mnemonics[0]] if mnemonics else None
+        isa = infer_intrinsic_isa(Path(str(entry["path"])), matched)
         refs: list[dict[str, str]] = []
         rendered_instructions: list[str] = []
-        if matched_instruction is not None:
+        for mnemonic in mnemonics:
             form = instruction_variant_form(mnemonic, policy, masking)
             refs.append(
                 {
                     "name": mnemonic,
                     "form": form,
-                    "isa": "/".join(isa),
+                    "isa": "/".join(base_instructions[mnemonic]["isa"]),
                     "policy": policy,
                     "masking": masking,
                     "tail_policy": "undisturbed" if "tu" in policy else "agnostic",
@@ -677,17 +836,16 @@ def build_intrinsics_bundle(
             rendered_instructions.append(form)
             variant_requests[mnemonic].add((policy, masking))
 
-        prototype_section = "\n".join(signatures)
-        description_target = (
-            rendered_instructions[0] if rendered_instructions else name.removeprefix("__riscv_")
+        description, semantics, anchor = intrinsic_text(
+            name, signatures, mnemonics, base_instructions, "overloaded" in str(entry["path"])
         )
         records.append(
             {
                 "name": name,
-                "signature": signature,
-                "description": sentence(f"{entry['category']} intrinsic for {description_target}."),
+                "signature": signatures[0],
+                "description": description,
                 "header": "riscv_vector.h",
-                "url": RVV_PROJECT_URL,
+                "url": f"{RVV_SPEC_URL}#{anchor}",
                 "isa": isa,
                 "category": entry["category"],
                 "subcategory": entry["subcategory"],
@@ -705,10 +863,8 @@ def build_intrinsics_bundle(
                     "source_path": str(entry["path"]),
                 },
                 "doc_sections": {
-                    "Prototype": prototype_section,
-                    "Semantics": sentence(
-                        f"{entry['category']} intrinsic that maps to {description_target}."
-                    ),
+                    "Prototype": "\n".join(signatures),
+                    "Notes": semantics,
                 },
             }
         )

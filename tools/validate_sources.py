@@ -776,8 +776,8 @@ def validate_riscv_intrinsics() -> tuple[int, int]:
             failures += 1
         if not record.instruction_refs:
             unlinked += 1
-        if "Prototype" not in record.doc_sections or "Semantics" not in record.doc_sections:
-            print(f"FAIL riscv intrinsics: missing prototype/semantics sections for {name}")
+        if "Prototype" not in record.doc_sections or "Notes" not in record.doc_sections:
+            print(f"FAIL riscv intrinsics: missing prototype/notes sections for {name}")
             failures += 1
 
     print(

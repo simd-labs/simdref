@@ -295,6 +295,38 @@ def test_manual_gives_each_vector_page_its_own_line(tmp_path, monkeypatch):
     assert rows["vandn.vv"]["operation"].startswith("function clause execute")
 
 
+def test_intrinsic_page_names_its_instruction_policy_and_rounding(tmp_path):
+    folder = tmp_path / "auto-generated"
+    (folder / "intrinsic_funcs").mkdir(parents=True)
+    (folder / "overloaded_intrinsic_funcs").mkdir()
+    (folder / "intrinsic_funcs" / "04_vector_floating-point_intrinsics.adoc").write_text(
+        "vfloat32m1_t __riscv_vfadd_vv_f32m1_rm_tum(vbool32_t vm, vfloat32m1_t vd, "
+        "vfloat32m1_t vs2, vfloat32m1_t vs1, unsigned int frm, size_t vl);\n"
+        "vint32m1_t __riscv_vreinterpret_v_f32m1_i32m1(vfloat32m1_t src);\n"
+        "size_t __riscv_vsetvl_e32m1(size_t avl);\n"
+    )
+    (folder / "overloaded_intrinsic_funcs" / "04_vector_floating-point_intrinsics.adoc").write_text(
+        "vfloat32m1_t __riscv_vfadd_tum(vbool32_t vm, vfloat32m1_t vd, vfloat32m1_t vs2, "
+        "vfloat32m1_t vs1, unsigned int frm, size_t vl);\n"
+    )
+    base = {
+        m: {"summary": f"Summary of {m}.", "isa": ["V"]} for m in ("vfadd.vv", "vsetvli", "vsetvl")
+    }
+    records, _ = vendor.build_intrinsics_bundle(tmp_path, base)
+    rows = {row["name"].removeprefix("__riscv_"): row for row in records}
+    for name in ("vfadd_vv_f32m1_rm_tum", "vfadd_tum"):
+        row = rows[name]
+        assert row["description"] == "vfadd.vv: Summary of vfadd.vv."
+        assert "_tum: masked" in row["doc_sections"]["Notes"]
+        assert "_rm: frm" in row["doc_sections"]["Notes"]
+        assert row["url"].endswith("rvv-intrinsic-spec.adoc#explicit-frm")
+    cast = rows["vreinterpret_v_f32m1_i32m1"]
+    assert "Makes no instruction" in cast["description"]
+    assert cast["url"].endswith("#pseudo-vreinterpret")
+    # vsetvl reads AVL and an immediate vtype; the instruction vsetvl takes vtype in a register.
+    assert [ref["name"] for ref in rows["vsetvl_e32m1"]["instruction_refs"]] == ["vsetvli"]
+
+
 def test_all_of_extensions_are_all_listed(tmp_path):
     path = tmp_path / "fleq.h.yaml"
     path.write_text(
