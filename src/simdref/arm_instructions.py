@@ -688,8 +688,11 @@ def _refine_isa(isa: list[str], conditions: list[Any]) -> list[str]:
     streaming = ("FEAT_SME", "FEAT_SSVE")
     if isa == ["SVE"] and not needs(*streaming) and needs(*streaming, "FEAT_SVE2"):
         return ["SVE2"]
-    if isa == ["SME"] and needs("FEAT_SME2"):
+    if "SME" in isa and needs("FEAT_SME2"):
         return ["SME2"]
+    # SME2 multi-vector code that SVE2p1 has too.
+    if isa == ["SME"] and needs("FEAT_SME2", "FEAT_SVE2"):
+        return ["SME2", "SVE2"]
     return isa
 
 

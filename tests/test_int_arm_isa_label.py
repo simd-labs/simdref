@@ -44,6 +44,10 @@ class InferIsaTests(unittest.TestCase):
         self.assertEqual(_refine_isa(["SVE"], [either("FEAT_SVE2", "FEAT_SME")]), ["SVE2"])
         self.assertEqual(_refine_isa(["SVE"], [either("FEAT_SVE", "FEAT_SME")]), ["SVE"])
         self.assertEqual(_refine_isa(["SME"], [feature("FEAT_SME2p1")]), ["SME2"])
+        self.assertEqual(_refine_isa(["SME", "SVE"], [feature("FEAT_SME2")]), ["SME2"])
+        self.assertEqual(
+            _refine_isa(["SME"], [either("FEAT_SME2", "FEAT_SVE2p1")]), ["SME2", "SVE2"]
+        )
 
 
 if __name__ == "__main__":
