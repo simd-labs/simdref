@@ -1,7 +1,7 @@
 """Regression tests for issue #60 class 1: PyPy packaging.
 
-pdfplumber and PyMuPDF live in the optional simdref[ingest] extra, so a
-plain install must not require them. A PDF parse without the extra must
+PyMuPDF lives in the optional simdref[ingest] extra, so a plain install
+must not require it. A PDF parse without the extra must
 fail with an install hint that names the extra.
 """
 
@@ -18,16 +18,15 @@ def test_pdf_deps_live_in_the_ingest_extra():
     data = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
     base = data["project"]["dependencies"]
     extra = data["project"]["optional-dependencies"]["ingest"]
-    assert not [d for d in base if d.startswith(("pdfplumber", "PyMuPDF"))], base
-    assert any(d.startswith("pdfplumber") for d in extra), extra
+    assert not [d for d in base if d.startswith("PyMuPDF")], base
     assert any(d.startswith("PyMuPDF") for d in extra), extra
 
 
-def test_parse_without_pdfplumber_names_the_ingest_extra():
-    # The SDM parse entry is the only site that needs pdfplumber. Without
+def test_parse_without_pymupdf_names_the_ingest_extra():
+    # The SDM parse entry is the only site that needs PyMuPDF. Without
     # the extra it must name simdref[ingest] and its install command.
     code = (
-        "import sys; sys.modules['pdfplumber'] = None; "
+        "import sys; sys.modules['pymupdf'] = None; "
         "from pathlib import Path; "
         "from simdref.pdfparse.intel import parse_intel_sdm; "
         "parse_intel_sdm(Path('missing.pdf'))"

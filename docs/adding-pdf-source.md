@@ -19,7 +19,6 @@ PDF enrichment uses `simdref.pdfparse`. Add one module that registers a `PdfSour
 Return `PdfEnrichmentResult` with:
 
 - `descriptions`: mnemonic → `PdfDescriptionPayload`
-- `fallback_page_count`: pages with a slower fallback, if any
 - `stats`: optional counters
 
 Each `PdfDescriptionPayload` has `sections` (merged text keyed by canonical name), `source_url`, `page_start`, `page_end`.

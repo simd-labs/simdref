@@ -105,12 +105,15 @@ def manual(tmp_path_factory):
             for x0, size, text in row if isinstance(row, list) else [row]:
                 writer.append((x0, 60 + 15 * number), text, font=font, fontsize=size)
         writer.write_text(page)
+    doc.set_toc(
+        [
+            [1, "Chapter 3 Instruction Set Reference, A-L", 1],
+            [1, "Chapter 4 Instruction Set Reference, M-U", len(_PAGES)],
+        ]
+    )
     path = tmp_path_factory.mktemp("sdm") / "sdm.pdf"
     doc.save(path)
-    chapters = [(0, len(_PAGES) - 1), (len(_PAGES) - 1, len(_PAGES))]
-    with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(intel, "_instruction_page_ranges", lambda _pdf: chapters)
-        return intel.parse_intel_sdm(path, status=lambda _message: None)
+    return intel.parse_intel_sdm(path, status=lambda _message: None)
 
 
 def _description(manual, mnemonic: str, form: str = "", isa: str = "") -> str:

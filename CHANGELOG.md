@@ -5,6 +5,12 @@ All notable changes to `simdref` are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Removed
+
+- The `simdref[ingest]` extra no longer needs `pdfplumber`, and seven more packages go with it. One of them is `pillow`, which has a crash without a fixed release (GHSA-rr9w-vmjp-9cg9). PyMuPDF alone reads the Intel manual and gives the same text for all instructions. `isa build` needs CPython now, also for the manual. `isa update` still works on PyPy.
+
 ## [0.0.28], 2027-01-01
 
 ### Added

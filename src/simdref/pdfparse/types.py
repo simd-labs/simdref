@@ -26,13 +26,11 @@ class PdfDescriptionPayload:
 @dataclass(frozen=True, slots=True)
 class PdfEnrichmentResult:
     descriptions: dict[str, PdfDescriptionPayload]
-    fallback_page_count: int = 0
     stats: dict[str, int] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, object]:
         return {
             "descriptions": {key: value.to_dict() for key, value in self.descriptions.items()},
-            "fallback_page_count": self.fallback_page_count,
             "stats": dict(self.stats),
         }
 
@@ -60,10 +58,8 @@ class PdfEnrichmentResult:
             if isinstance(raw_stats, dict)
             else {}
         )
-        fallback_page_count = payload.get("fallback_page_count")
         return cls(
             descriptions=descriptions,
-            fallback_page_count=fallback_page_count if isinstance(fallback_page_count, int) else 0,
             stats=stats,
         )
 

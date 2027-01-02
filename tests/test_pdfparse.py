@@ -1,85 +1,27 @@
 import dataclasses
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
-from simdref.pdfparse.base import (
-    chars_to_lines,
-    extract_sections_from_chars,
-    extract_sections_from_lines,
-)
-
-
-def _make_char(text, fontname, size, x0=0, top=0):
-    """Create a minimal char dict matching pdfplumber's char format."""
-    return {"text": text, "fontname": fontname, "size": size, "x0": x0, "top": top}
-
-
-def test_extract_sections_basic():
-    """Section headers at size 10, body text at size 9."""
-    chars = [
-        _make_char("D", "NeoSansMedium", 10.0, x0=0, top=100),
-        _make_char("e", "NeoSansMedium", 10.0, x0=8, top=100),
-        _make_char("s", "NeoSansMedium", 10.0, x0=16, top=100),
-        _make_char("c", "NeoSansMedium", 10.0, x0=24, top=100),
-        _make_char("r", "NeoSansMedium", 10.0, x0=32, top=100),
-        _make_char("i", "NeoSansMedium", 10.0, x0=40, top=100),
-        _make_char("p", "NeoSansMedium", 10.0, x0=48, top=100),
-        _make_char("t", "NeoSansMedium", 10.0, x0=56, top=100),
-        _make_char("i", "NeoSansMedium", 10.0, x0=64, top=100),
-        _make_char("o", "NeoSansMedium", 10.0, x0=72, top=100),
-        _make_char("n", "NeoSansMedium", 10.0, x0=80, top=100),
-        _make_char("B", "Verdana", 9.0, x0=0, top=120),
-        _make_char("o", "Verdana", 9.0, x0=8, top=120),
-        _make_char("d", "Verdana", 9.0, x0=16, top=120),
-        _make_char("y", "Verdana", 9.0, x0=24, top=120),
-        _make_char(".", "Verdana", 9.0, x0=32, top=120),
-    ]
-    sections = extract_sections_from_chars(chars, heading_min_size=10.0, body_max_size=9.5)
-    assert "Description" in sections
-    assert any("Body." in text for _, text in sections["Description"])
+from simdref.pdfparse.base import extract_sections_from_lines
 
 
 def test_extract_sections_multiple():
-    """Multiple sections detected in sequence."""
-    chars = []
-    y = 100
-    for ch in "Description":
-        chars.append(_make_char(ch, "NeoSansMedium", 10.0, top=y))
-    y += 20
-    for ch in "First body.":
-        chars.append(_make_char(ch, "Verdana", 9.0, top=y))
-    y += 40
-    for ch in "Operation":
-        chars.append(_make_char(ch, "NeoSansMedium", 10.0, top=y))
-    y += 20
-    for ch in "DEST := SRC":
-        chars.append(_make_char(ch, "Verdana", 9.0, top=y))
-
-    sections = extract_sections_from_chars(chars, heading_min_size=10.0, body_max_size=9.5)
-    assert "Description" in sections
-    assert any("First body." in text for _, text in sections["Description"])
-    assert "Operation" in sections
-    assert any("DEST := SRC" in text for _, text in sections["Operation"])
+    """Section headers at size 10, body text at size 9."""
+    lines = [
+        (100, 10.0, 0, "Description"),
+        (120, 9.0, 0, "First body."),
+        (160, 10.0, 0, "Operation"),
+        (180, 9.0, 0, "DEST := SRC"),
+    ]
+    assert extract_sections_from_lines(lines, heading_min_size=10.0, body_max_size=9.5) == {
+        "Description": [(0, "First body.")],
+        "Operation": [(0, "DEST := SRC")],
+    }
 
 
-def test_extract_sections_empty_chars():
-    sections = extract_sections_from_chars([], heading_min_size=10.0, body_max_size=9.5)
-    assert sections == {}
-
-
-def test_extract_sections_from_lines_matches_chars():
-    chars = []
-    y = 100
-    for ch in "Description":
-        chars.append(_make_char(ch, "NeoSansMedium", 10.0, top=y))
-    y += 20
-    for ch in "Body line.":
-        chars.append(_make_char(ch, "Verdana", 9.0, top=y))
-
-    lines = chars_to_lines(chars)
-    assert extract_sections_from_lines(lines, heading_min_size=10.0, body_max_size=9.5) == (
-        extract_sections_from_chars(chars, heading_min_size=10.0, body_max_size=9.5)
-    )
+def test_extract_sections_empty():
+    assert extract_sections_from_lines([], heading_min_size=10.0, body_max_size=9.5) == {}
 
 
 from simdref.pdfparse.intel import (
@@ -87,10 +29,7 @@ from simdref.pdfparse.intel import (
     KNOWN_SECTIONS,
     INTEL_PDF_SOURCE,
     _instruction_page_ranges,
-    _page_might_have_tables,
     _prepare_page_from_pymupdf_dict,
-    _prepared_page_needs_fallback,
-    _table_bboxes_for_page,
     normalize_section_name,
     parse_instruction_title,
 )
@@ -101,12 +40,10 @@ from simdref.pdfparse.types import PdfDescriptionPayload, PdfEnrichmentResult
 
 
 def test_symbol_font_characters_are_readable():
-    chars = [
-        {"text": text, "top": 0.0, "x0": 5.0 * i, "size": 9.0, "width": 5.0}
+    spans = [
+        {"text": text, "size": 9.0, "bbox": (5.0 * i, 0.0, 0.0, 9.0)}
         for i, text in enumerate(("=", "\uf020", "\uf0e1", "O", "\uf0f1"))
     ]
-    assert chars_to_lines(chars)[0][3] == "= \u27e8O\u27e9"
-    spans = [{"text": c["text"], "size": 9.0, "bbox": (c["x0"], 0.0, 0.0, 9.0)} for c in chars]
     page = _prepare_page_from_pymupdf_dict({"blocks": [{"type": 0, "lines": [{"spans": spans}]}]})
     assert page.body_lines[0][3] == "= \u27e8O\u27e9"
 
@@ -164,88 +101,29 @@ def test_normalize_fpu_sections():
     assert normalize_section_name("Floating-Point Exceptions") == "Floating-Point Exceptions"
 
 
-def test_whitelist_rejects_garbage_headings():
-    """With known_headings, table captions at heading size are demoted to body."""
-    known = frozenset({"description", "operation"})
-    chars = []
-    y = 100
-    # "Description" at heading size — should be detected as heading
-    for ch in "Description":
-        chars.append(_make_char(ch, "NeoSansMedium", 10.0, top=y))
-    y += 20
-    for ch in "Real body text.":
-        chars.append(_make_char(ch, "Verdana", 9.0, top=y))
-    y += 20
-    # "Table 5-8. VF..." at heading size — should NOT be a heading
-    garbage = "Table 5-8. VFMSUB Notation"
-    for ch in garbage:
-        chars.append(_make_char(ch, "NeoSansMedium", 10.0, top=y))
-    y += 20
-    for ch in "More body text.":
-        chars.append(_make_char(ch, "Verdana", 9.0, top=y))
-
-    sections = extract_sections_from_chars(
-        chars,
-        heading_min_size=10.0,
-        body_max_size=9.5,
-        known_headings=known,
-    )
-    assert "Description" in sections
-    # Garbage heading should NOT appear as a section
-    assert "Table 5-8. VFMSUB Notation" not in sections
-    # Body text after the garbage line should still be under "Description"
-    body_texts = [text for _, text in sections["Description"]]
-    assert "Real body text." in body_texts
-    assert "More body text." in body_texts
-
-
-def test_whitelist_passes_through_without_known_headings():
-    """Without known_headings, font-size heuristic still works."""
-    chars = []
-    y = 100
-    for ch in "AnyHeading":
-        chars.append(_make_char(ch, "NeoSansMedium", 10.0, top=y))
-    y += 20
-    for ch in "Body.":
-        chars.append(_make_char(ch, "Verdana", 9.0, top=y))
-
-    sections = extract_sections_from_chars(
-        chars,
-        heading_min_size=10.0,
-        body_max_size=9.5,
-        known_headings=None,
-    )
-    assert "AnyHeading" in sections
-
-
-def test_whitelist_keeps_text_at_heading_size():
-    """Pseudocode lines with a symbol have the font size of a heading."""
-    known = frozenset({"description", "operation"})
-    chars = []
-    y = 100
-    for ch in "Description":
-        chars.append(_make_char(ch, "NeoSansMedium", 10.0, top=y))
-    y += 20
-    for ch in "Body line 1.":
-        chars.append(_make_char(ch, "Verdana", 9.0, top=y))
-    y += 20
-    for ch in "IF (COUNT & COUNTMASK) = 1":
-        chars.append(_make_char(ch, "NeoSansMedium", 10.0, top=y))
-    y += 20
-    for ch in "Body line 2.":
-        chars.append(_make_char(ch, "Verdana", 9.0, top=y))
-
-    sections = extract_sections_from_chars(
-        chars,
-        heading_min_size=10.0,
-        body_max_size=9.5,
-        known_headings=known,
-    )
-    assert [text for _, text in sections["Description"]] == [
-        "Body line 1.",
-        "IF (COUNT & COUNTMASK) = 1",
-        "Body line 2.",
+def test_whitelist_keeps_other_text_at_heading_size():
+    """Table captions and pseudocode with a symbol have the font size of a heading."""
+    lines = [
+        (100, 10.0, 0, "Description"),
+        (120, 9.0, 0, "Body line 1."),
+        (140, 10.0, 0, "Table 5-8. VFMSUB Notation"),
+        (160, 10.0, 0, "IF (COUNT & COUNTMASK) = 1"),
+        (180, 9.0, 0, "Body line 2."),
     ]
+    sections = extract_sections_from_lines(
+        lines,
+        heading_min_size=10.0,
+        body_max_size=9.5,
+        known_headings=frozenset({"description", "operation"}),
+    )
+    assert sections == {
+        "Description": [
+            (0, "Body line 1."),
+            (0, "Table 5-8. VFMSUB Notation"),
+            (0, "IF (COUNT & COUNTMASK) = 1"),
+            (0, "Body line 2."),
+        ]
+    }
 
 
 def test_merge_pdf_enrichment_adds_sections_and_pdf_reference():
@@ -318,80 +196,6 @@ def test_intel_pdf_source_registered():
     assert spec.display_name == "Intel SDM"
 
 
-class _FakeTable:
-    def __init__(self, bbox):
-        self.bbox = bbox
-
-
-class _FakePage:
-    def __init__(self, *, rects=(), lines=(), curves=(), width=100.0, height=100.0, tables=()):
-        self.rects = list(rects)
-        self.lines = list(lines)
-        self.curves = list(curves)
-        self.width = width
-        self.height = height
-        self._tables = list(tables)
-
-    def find_tables(self):
-        return list(self._tables)
-
-
-class _FakeOutlineDoc:
-    def __init__(self, outlines):
-        self._outlines = outlines
-
-    def get_outlines(self):
-        return iter(self._outlines)
-
-    def get_dest(self, dest):
-        return dest
-
-
-class _FakePdfPageRef:
-    def __init__(self, pageid):
-        self.pageid = pageid
-
-
-class _FakeOutlinePdf:
-    def __init__(self, pageids, outlines):
-        self.pages = [_FakePage() for _ in pageids]
-        for page, pageid in zip(self.pages, pageids, strict=True):
-            page.page_obj = _FakePdfPageRef(pageid)
-        self.doc = _FakeOutlineDoc(outlines)
-
-
-def test_page_might_have_tables_uses_graphics_threshold():
-    sparse_page = _FakePage(rects=range(2), lines=range(1), curves=range(1))
-    dense_page = _FakePage(rects=range(6))
-
-    assert _page_might_have_tables(sparse_page) is False
-    assert _page_might_have_tables(dense_page) is True
-
-
-def test_table_bboxes_for_page_skips_find_tables_when_precheck_fails(monkeypatch):
-    page = _FakePage(rects=range(2))
-
-    def _boom():
-        raise AssertionError("find_tables should not run")
-
-    monkeypatch.setattr(page, "find_tables", _boom)
-    assert _table_bboxes_for_page(page) == []
-
-
-def test_table_bboxes_for_page_filters_large_false_positives():
-    page = _FakePage(
-        rects=range(6),
-        width=100.0,
-        height=100.0,
-        tables=[
-            _FakeTable((0.0, 0.0, 20.0, 20.0)),
-            _FakeTable((0.0, 0.0, 100.0, 100.0)),
-        ],
-    )
-
-    assert _table_bboxes_for_page(page) == [(0.0, 0.0, 20.0, 20.0)]
-
-
 def test_prepare_page_from_pymupdf_dict_extracts_title_and_body_lines():
     prepared = _prepare_page_from_pymupdf_dict(
         {
@@ -442,7 +246,6 @@ def test_prepare_page_from_pymupdf_dict_extracts_title_and_body_lines():
         }
     )
 
-    assert prepared.backend == "pymupdf"
     assert prepared.title == ("ADDPS", "Add Packed Single Precision Floating-Point Values")
     assert prepared.body_lines == [
         (80.0, 10.0, 72.0, "Description"),
@@ -493,153 +296,29 @@ def test_prepare_page_from_pymupdf_dict_filters_tabular_noise():
     assert prepared.body_lines == [(110.0, 10.0, 72.0, "Description")]
 
 
-def test_prepared_page_needs_fallback_when_title_page_has_no_headings():
-    prepared = _prepare_page_from_pymupdf_dict(
-        {
-            "blocks": [
-                {
-                    "type": 0,
-                    "lines": [
-                        {
-                            "spans": [
-                                {
-                                    "text": "ADDPS",
-                                    "size": 12.0,
-                                    "bbox": (72.0, 50.0, 110.0, 62.0),
-                                },
-                                {
-                                    "text": "—",
-                                    "size": 12.0,
-                                    "bbox": (114.0, 50.0, 118.0, 62.0),
-                                },
-                                {
-                                    "text": "Add Packed Single Precision Floating-Point Values",
-                                    "size": 12.0,
-                                    "bbox": (122.0, 50.0, 360.0, 62.0),
-                                },
-                            ]
-                        },
-                        {
-                            "spans": [
-                                {
-                                    "text": "Unclassified body line",
-                                    "size": 9.0,
-                                    "bbox": (72.0, 90.0, 170.0, 100.0),
-                                }
-                            ]
-                        },
-                    ],
-                }
-            ]
-        }
-    )
-
-    assert _prepared_page_needs_fallback(prepared) == "missing-heading"
-
-
-def test_prepared_page_does_not_need_fallback_without_title():
-    prepared = _prepare_page_from_pymupdf_dict(
-        {
-            "blocks": [
-                {
-                    "type": 0,
-                    "lines": [
-                        {
-                            "spans": [
-                                {
-                                    "text": "Continuation paragraph.",
-                                    "size": 9.0,
-                                    "bbox": (72.0, 90.0, 170.0, 100.0),
-                                }
-                            ]
-                        }
-                    ],
-                }
-            ]
-        }
-    )
-
-    assert _prepared_page_needs_fallback(prepared) is None
+def _outline_doc(page_count, outline):
+    return SimpleNamespace(page_count=page_count, get_toc=lambda: outline)
 
 
 def test_instruction_page_ranges_uses_outline_instruction_chapters():
-    pdf = _FakeOutlinePdf(
-        pageids=range(1, 5001),
-        outlines=[
-            (
-                1,
-                "Volume 2 (2A, 2B, 2C, & 2D): Instruction Set Reference, A-Z",
-                {"D": [type("Ref", (), {"objid": 587})(), "XYZ"]},
-                None,
-                None,
-            ),
-            (
-                2,
-                "Chapter 3 Instruction Set Reference, A-L",
-                {"D": [type("Ref", (), {"objid": 687})(), "XYZ"]},
-                None,
-                None,
-            ),
-            (
-                2,
-                "Chapter 4 Instruction Set Reference, M-U",
-                {"D": [type("Ref", (), {"objid": 1284})(), "XYZ"]},
-                None,
-                None,
-            ),
-            (
-                2,
-                "Chapter 33 VMX Instruction Reference",
-                {"D": [type("Ref", (), {"objid": 4327})(), "XYZ"]},
-                None,
-                None,
-            ),
-            (
-                3,
-                "35.5 SEAM Instruction Reference",
-                {"D": [type("Ref", (), {"objid": 4395})(), "XYZ"]},
-                None,
-                None,
-            ),
-            (
-                2,
-                "Chapter 41 Intel® SGX Instruction References",
-                {"D": [type("Ref", (), {"objid": 4527})(), "XYZ"]},
-                None,
-                None,
-            ),
-            (
-                1,
-                "Volume 3 (3A, 3B, 3C, & 3D): System Programming Guide",
-                {"D": [type("Ref", (), {"objid": 3143})(), "XYZ"]},
-                None,
-                None,
-            ),
-            (
-                2,
-                "Chapter 34 System Management Mode",
-                {"D": [type("Ref", (), {"objid": 4359})(), "XYZ"]},
-                None,
-                None,
-            ),
-            (
-                2,
-                "Chapter 36 Intel® Processor Trace",
-                {"D": [type("Ref", (), {"objid": 4401})(), "XYZ"]},
-                None,
-                None,
-            ),
-            (
-                2,
-                "Chapter 42 Intel® SGX Interactions with IA32 and Intel® 64 Architecture",
-                {"D": [type("Ref", (), {"objid": 4655})(), "XYZ"]},
-                None,
-                None,
-            ),
+    doc = _outline_doc(
+        5000,
+        [
+            [1, "Volume 2 (2A, 2B, 2C, & 2D): Instruction Set Reference, A-Z", 587],
+            [2, "Chapter 3 Instruction Set Reference, A-L", 687],
+            [2, "Chapter 4 Instruction Set Reference, M-U", 1284],
+            [2, "Chapter 9 Instruction Reference without a page", -1],
+            [1, "Volume 3 (3A, 3B, 3C, & 3D): System Programming Guide", 3143],
+            [2, "Chapter 33 VMX Instruction Reference", 4327],
+            [2, "Chapter 34 System Management Mode", 4359],
+            [3, "35.5 SEAM Instruction Reference", 4395],
+            [2, "Chapter 36 Intel\u00ae Processor Trace", 4401],
+            [2, "Chapter 41 Intel\u00ae SGX Instruction References", 4527],
+            [2, "Chapter 42 Intel\u00ae SGX Interactions with IA32", 4655],
         ],
     )
 
-    assert _instruction_page_ranges(pdf) == [
+    assert _instruction_page_ranges(doc) == [
         (686, 1283),
         (1283, 3142),
         (4326, 4358),
@@ -649,6 +328,4 @@ def test_instruction_page_ranges_uses_outline_instruction_chapters():
 
 
 def test_instruction_page_ranges_falls_back_to_all_pages_without_outline():
-    pdf = _FakeOutlinePdf(pageids=range(1, 101), outlines=[])
-
-    assert _instruction_page_ranges(pdf) == [(0, 100)]
+    assert _instruction_page_ranges(_outline_doc(100, [])) == [(0, 100)]
