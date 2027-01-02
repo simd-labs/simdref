@@ -7,9 +7,11 @@ from __future__ import annotations
 
 import pytest
 
+from simdref.ingest_catalog import _take_sdm_titles
 from simdref.ingest_pdf import merge_pdf_enrichment
 from simdref.models import InstructionRecord
 from simdref.pdfparse import intel
+from simdref.pdfparse.types import PdfDescriptionPayload
 
 pymupdf = pytest.importorskip("pymupdf")
 
@@ -231,3 +233,23 @@ def test_last_entry_ends_with_its_chapter(manual):
     entry = manual.descriptions["VPSHLD"]
     assert entry.page_end == len(_PAGES) - 1
     assert entry.sections["Description"] == "Concatenate."
+
+
+def test_summary_takes_the_manual_title_where_uops_info_has_none_or_a_wrong_one():
+    payload = PdfDescriptionPayload(sections={}, source_url="u", title="Convert Signed Integer")
+    rows = [
+        InstructionRecord(mnemonic=m, form=m, summary="Old.", metadata=meta)
+        for m, meta in (
+            ("VPOPCNTD", {}),
+            ("CVTSI2SS", {"uops_summary": "Convert Doubleword Integer"}),
+            ("ADD", {}),
+            ("PAUSE", {"uops_summary": "Spin Loop Hint"}),
+        )
+    ]
+    _take_sdm_titles([(row, payload) for row in rows])
+    assert [row.summary for row in rows] == [
+        "Convert Signed Integer.",
+        "Convert Signed Integer.",
+        "Old.",
+        "Old.",
+    ]

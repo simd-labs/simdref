@@ -13,6 +13,7 @@ class PdfDescriptionPayload:
     source_url: str
     page_start: int | None = None
     page_end: int | None = None
+    title: str = ""
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -20,6 +21,7 @@ class PdfDescriptionPayload:
             "source_url": self.source_url,
             "page_start": self.page_start,
             "page_end": self.page_end,
+            "title": self.title,
         }
 
 
@@ -51,6 +53,7 @@ class PdfEnrichmentResult:
                     page_end=value.get("page_end")
                     if isinstance(value.get("page_end"), int)
                     else None,
+                    title=str(value.get("title") or ""),
                 )
         raw_stats = payload.get("stats") or {}
         stats = (

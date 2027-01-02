@@ -32,6 +32,7 @@ from simdref.display import strip_instruction_decorators, strip_leading_tags
 from simdref.htmltext import squeeze, strip_html, tidy, unwrap_anchors
 from simdref.ingest_arm_forms import matching_forms
 from simdref.ingest_pdf import find_pdf_source_path, load_or_parse_pdf_source, merge_pdf_enrichment
+from simdref.pdfparse.types import PdfDescriptionPayload
 from simdref.ingest_sources import (
     CLANG_HEADERS_BLOB_URL,
     fetch_arm_a64_data,
@@ -326,6 +327,30 @@ def _instruction_summary(
     if base and not _verb_for_mnemonic(mnemonic, architecture):
         return f"{prefix}{base}."
     return f"{prefix}{_generated_instruction_summary(mnemonic, operand_details, architecture=architecture)}.".strip()
+
+
+# uops.info gives these one summary that is wrong for some of their forms.
+_WRONG_UOPS_SUMMARIES = frozenset(
+    "CVTSD2SI CVTSI2SD CVTSI2SS CVTSS2SI CVTTSS2SI VCVTSD2SI VCVTSD2USI VCVTSI2SD VCVTSI2SS "
+    "VCVTSS2SI VCVTTSS2SI VMASKMOVDQU VPBROADCASTB VPBROADCASTW VPBROADCASTD VPBROADCASTQ "
+    "VBROADCASTI128 VBROADCASTI32X2 VBROADCASTI32X4 VBROADCASTI32X8 VBROADCASTI64X2 "
+    "VBROADCASTI64X4".split()
+)
+
+
+def _take_sdm_titles(merged: list[tuple[InstructionRecord, PdfDescriptionPayload]]) -> None:
+    """Take the SDM title where uops.info has a wrong summary or none to build on."""
+    for record, payload in merged:
+        name = record.mnemonic.upper()
+        if name not in _WRONG_UOPS_SUMMARIES:
+            if record.metadata.get("uops_summary") or name in _SDM_TITLES:
+                continue
+            # "Compare" is only half of CMPccXADD.
+            if _verb_for_mnemonic(name) and not name.endswith("XADD"):
+                continue
+        if payload.title:
+            prefix = _summary_prefix(name, record.operand_details, payload.title)
+            record.summary = f"{prefix}{payload.title.rstrip('.')}."
 
 
 def unwrap_intel_payload(text: str) -> str:
@@ -1864,7 +1889,7 @@ def build_catalog(
             try:
                 emit(f"Preparing Intel SDM descriptions from {sdm_path}")
                 result = load_or_parse_pdf_source("intel-sdm", sdm_path, status=status)
-                merge_pdf_enrichment(instructions, "intel-sdm", result)
+                _take_sdm_titles(merge_pdf_enrichment(instructions, "intel-sdm", result))
                 emit("Merged Intel SDM descriptions into instruction records")
             except Exception as exc:
                 emit(f"Skipped the Intel SDM: {exc}")

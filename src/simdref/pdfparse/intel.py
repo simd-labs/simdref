@@ -1091,6 +1091,7 @@ def parse_intel_sdm(
             source_url=INTEL_SDM_URL,
             page_start=page_start + 1,
             page_end=page_end,
+            title=summary,
         )
         title = f"{mnemonic}\u2014{summary}"
         operands = next((v for k, v in _OPERAND_ENTRIES.items() if title.startswith(k)), ())

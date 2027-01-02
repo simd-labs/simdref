@@ -12,7 +12,7 @@ import msgpack
 from simdref.models import InstructionRecord
 from simdref.pdfrefs import apply_legacy_pdf_metadata, normalize_pdf_refs
 from simdref.pdfparse.registry import get_pdf_source
-from simdref.pdfparse.types import PdfEnrichmentResult, PdfSourceSpec
+from simdref.pdfparse.types import PdfDescriptionPayload, PdfEnrichmentResult, PdfSourceSpec
 from simdref.storage import ensure_dir
 
 
@@ -128,7 +128,9 @@ def merge_pdf_enrichment(
     instructions: list[InstructionRecord],
     source_id: str,
     result: PdfEnrichmentResult,
-) -> None:
+) -> list[tuple[InstructionRecord, PdfDescriptionPayload]]:
+    """Add the manual text to the records. Returns each record with its entry."""
+    merged = []
     for record in instructions:
         # The Intel SDM holds x86 mnemonics only; arm reuses names like ADC.
         if source_id == "intel-sdm" and record.architecture != "x86":
@@ -139,6 +141,7 @@ def merge_pdf_enrichment(
         payload = next(filter(None, map(result.descriptions.get, _entry_names(record))), None)
         if payload is None:
             continue
+        merged.append((record, payload))
         record.description = dict(payload.sections)
         pdf_ref = {
             "source_id": source_id,
@@ -151,3 +154,4 @@ def merge_pdf_enrichment(
         }
         record.pdf_refs = normalize_pdf_refs([*record.pdf_refs, pdf_ref], record.metadata)
         record.metadata = apply_legacy_pdf_metadata(dict(record.metadata), record.pdf_refs)
+    return merged
