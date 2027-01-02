@@ -347,6 +347,12 @@ def unwrap_intel_payload(text: str) -> str:
     return stripped
 
 
+_SEQUENCE_NOTE = (
+    "This intrinsic generates a sequence of instructions, which may perform worse than "
+    "a native instruction. Consider the performance impact of this intrinsic."
+)
+
+
 def parse_intel_payload(text: str) -> list[IntrinsicRecord]:
     stripped = unwrap_intel_payload(text)
     if stripped.startswith("<?xml") or stripped.startswith("<intrinsics_list"):
@@ -385,8 +391,9 @@ def parse_intel_payload(text: str) -> list[IntrinsicRecord]:
                 if (cpuid.text or "").strip()
             ]
             notes: list[str] = []
-            if node.attrib.get("sequence"):
-                notes.append(node.attrib["sequence"].strip())
+            # A flag. The guide page shows this sentence for it.
+            if node.attrib.get("sequence") == "TRUE":
+                notes.append(_SEQUENCE_NOTE)
             for key in ("sequence", "sequence_note"):
                 child = node.find(f"./{key}")
                 if child is not None and (child.text or "").strip():

@@ -117,3 +117,13 @@ class LLMPayloadSurfacesNewFieldsTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_sequence_flag_becomes_the_note_of_the_guide():
+    xml = (
+        '<intrinsics_list><intrinsic name="_mm_set1_ps" tech="SSE_ALL" sequence="TRUE">'
+        '<return type="__m128"/></intrinsic></intrinsics_list>'
+    )
+    (record,) = parse_intel_payload(xml)
+    assert record.notes[0].startswith("This intrinsic generates a sequence of instructions")
+    assert "TRUE" not in record.notes
