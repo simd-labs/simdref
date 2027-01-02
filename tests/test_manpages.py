@@ -106,3 +106,15 @@ def test_write_manpages_merges_the_rows_of_one_intrinsic(tmp_path: Path):
     write_manpages(Catalog(intrinsics=rows, instructions=[], sources=[], generated_at=""), tmp_path)
     page = (tmp_path / "man7" / "_mm_foo.7").read_text()
     assert "AVX512_VNNI" in page and "AVX_VNNI" in page.replace("AVX512_VNNI", "")
+
+
+def test_ptx_man_page_shows_the_qualifier_sets():
+    record = InstructionRecord(
+        mnemonic="grok",
+        form="d, a",
+        summary="Grok.",
+        architecture="ptx",
+        description={"Syntax": "grok.rnd d, a;"},
+        metadata={"qualifiers": '{"rnd": [".rn", ".rz"]}'},
+    )
+    assert ".rnd = { .rn, .rz };" in instruction_page(record).replace("\\&", "")
