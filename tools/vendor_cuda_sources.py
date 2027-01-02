@@ -307,16 +307,22 @@ def parse_macro_shuffles(text: str, header: str) -> list[dict]:
 
 
 def parse_builtin_vars(text: str) -> list[dict]:
+    """One accessor per field of each builtin variable, as "threadIdx.x"."""
     llv = logical_lines(text)
     quals = declaration_qualifiers(text)
     accessors: list[dict] = []
+    variable = ""
     for ln in llv:
+        if ln.startswith("struct __cuda_builtin_"):
+            variable = ln.removeprefix("struct __cuda_builtin_").partition("_t")[0]
         normalized = normalize_declaration(ln.strip(), quals)
         if normalized is None or normalized[1] != "__CUDA_DEVICE_BUILTIN":
             continue
         args = [a.strip() for a in normalized[2].split(",")]
         if len(args) == 2:
-            accessors.append({"field": args[0], "call": args[1]})
+            accessors.append({"field": f"{variable}.{args[0]}", "call": args[1]})
+    if not accessors or any(a["field"].startswith(".") for a in accessors):
+        raise ValueError("no builtin variable fields in the clang header")
     return accessors
 
 
@@ -1533,7 +1539,7 @@ def main() -> None:
                 all_intr.append(
                     {
                         "name": a["field"],
-                        "signature": f"{a['field']}  // builtin var",
+                        "signature": f"unsigned int {a['field']}",
                         "header": header_name,
                         "body": f"accessor: {a['call']}",
                         "_is_builtin_var": True,

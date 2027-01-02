@@ -149,3 +149,13 @@ def test_inline_asm_names_its_ptx_opcodes():
     tool = _load_tool()
     body = '__asm__("zq.sys.add.f32 {%0}, [%1];\\n\\t@p zq.wrap.b32 %0;" : "=f"(r) : "l"(p));'
     assert tool.classify("__zq", body, {}) == ("asm", ["zq.sys.add.f32", "zq.wrap.b32"])
+
+
+def test_builtin_variable_fields_carry_their_variable():
+    tool = _load_tool()
+    header = (
+        "struct __cuda_builtin_zqIdx_t {\n"
+        "  __CUDA_DEVICE_BUILTIN(x,__nvvm_read_ptx_sreg_tid_x());\n"
+        "};\n"
+    )
+    assert [a["field"] for a in tool.parse_builtin_vars(header)] == ["zqIdx.x"]
