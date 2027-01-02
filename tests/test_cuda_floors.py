@@ -143,3 +143,9 @@ class TestSpecialRegisters:
         )
         assert kept == ["shfl.sync.idx.b32"]
         assert sorted(dropped) == ["gnarl", "qux.7", "zbble.thing.b32"]
+
+
+def test_inline_asm_names_its_ptx_opcodes():
+    tool = _load_tool()
+    body = '__asm__("zq.sys.add.f32 {%0}, [%1];\\n\\t@p zq.wrap.b32 %0;" : "=f"(r) : "l"(p));'
+    assert tool.classify("__zq", body, {}) == ("asm", ["zq.sys.add.f32", "zq.wrap.b32"])
