@@ -20,7 +20,7 @@ from simdref.catkey import (
     normalize_isa as _normalize_isa,
     parse_key,
 )
-from simdref.clang_docs import apply_clang_docs, parse_clang_header
+from simdref.clang_docs import apply_clang_docs, apply_clang_operations, parse_clang_header
 from simdref.cuda import (
     append_linked_ptx_docs,
     apply_cuda_docs,
@@ -1949,6 +1949,8 @@ def build_catalog(
     clang_docs = [doc for name, text in clang_headers for doc in parse_clang_header(name, text)]
     filled = apply_clang_docs(instructions, clang_docs, CLANG_HEADERS_BLOB_URL)
     emit(f"Added Clang descriptions to {filled} x86 instructions")
+    filled = apply_clang_operations(intrinsics, clang_docs, CLANG_HEADERS_BLOB_URL)
+    emit(f"Added Clang operations to {filled} x86 intrinsics")
 
     emit("Assembling final catalog")
     return Catalog(

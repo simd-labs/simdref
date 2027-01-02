@@ -1,10 +1,10 @@
-"""Doc comments of the Clang x86 headers for rows that have no other text."""
+"""Doc comments of the Clang x86 headers, for text that the other sources lack."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 
-from simdref.models import InstructionRecord
+from simdref.models import InstructionRecord, IntrinsicRecord
 
 _WIDTHS = (("_mm512_", "ZMM"), ("_mm256_", "YMM"), ("_mm_", "XMM"))
 
@@ -89,8 +89,8 @@ def parse_clang_header(header: str, source: str) -> list[ClangDoc]:
         code = "\n".join(lines[number : number + 8]).split("{")[0]
         name = _function_name(code)
         instructions = _named_instructions(" ".join(comment))
-        if name and instructions:
-            text, operation = _sections(comment)
+        text, operation = _sections(comment)
+        if name and (instructions or operation):
             parameters = code.partition(name)[2]
             docs.append(
                 ClangDoc(
@@ -163,5 +163,24 @@ def apply_clang_docs(instructions: list[InstructionRecord], docs: list[ClangDoc]
                     "url": f"{url}{doc.header}#L{doc.line}",
                 }
             )
+        filled += 1
+    return filled
+
+
+def apply_clang_operations(
+    intrinsics: list[IntrinsicRecord], docs: list[ClangDoc], url: str
+) -> int:
+    """Give an x86 intrinsic without an operation the one of its Clang comment."""
+    by_name = {doc.name: doc for doc in docs if doc.operation}
+    filled = 0
+    for record in intrinsics:
+        doc = by_name.get(record.name)
+        if doc is None or record.architecture != "x86" or "Operation" in record.doc_sections:
+            continue
+        record.doc_sections["Operation"] = doc.operation
+        record.notes.append(
+            "The Intrinsics Guide has no operation for this intrinsic. The Operation text "
+            f"is from the Clang header {doc.header}: {url}{doc.header}#L{doc.line}"
+        )
         filled += 1
     return filled

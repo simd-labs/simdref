@@ -20,8 +20,8 @@ from pathlib import Path
 
 import pytest
 
-from simdref.clang_docs import apply_clang_docs, parse_clang_header
-from simdref.models import InstructionRecord
+from simdref.clang_docs import apply_clang_docs, apply_clang_operations, parse_clang_header
+from simdref.models import InstructionRecord, IntrinsicRecord
 
 from simdref import ingest_sources as src
 from simdref.storage import derive_arm_arch
@@ -630,3 +630,24 @@ def test_clang_comment_fills_the_row_of_its_size():
     assert not rows[1].description
     with pytest.raises(ValueError):
         parse_clang_header("empty.h", "int x;")
+
+
+def test_clang_comment_gives_an_intrinsic_the_operation_the_guide_lacks():
+    source = _CLANG_HEADER.replace(
+        "/// This intrinsic corresponds to the \\c AADD instruction.\n", ""
+    )
+    docs = parse_clang_header("raointintrin.h", source)
+    bare = IntrinsicRecord(name="_aadd_i32", signature="", description="", header="")
+    guide = IntrinsicRecord(
+        name="_aadd_i32",
+        signature="",
+        description="",
+        header="",
+        architecture="x86",
+        doc_sections={"Operation": "guide"},
+    )
+    bare.architecture = "x86"
+    assert apply_clang_operations([bare, guide], docs, "https://x/") == 1
+    assert bare.doc_sections["Operation"] == "MEM[__A] := MEM[__A] + __B"
+    assert "Clang header raointintrin.h" in bare.notes[0]
+    assert guide.doc_sections["Operation"] == "guide" and not guide.notes

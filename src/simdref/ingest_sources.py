@@ -143,10 +143,13 @@ CLANG_HEADERS_SHA256 = {
     "avx10v1aux_512intrin.h": "1129a81695292345122d328d620aa83335afd30021dd507bfcb99e009e20d6e7",
     "avx10v1auxintrin.h": "a596180cb0b10f2e47c2f4ad31dee6a9b9f495e6156447c94f2743d9e12045da",
     "clzerointrin.h": "3ae5138554f982a100b937124ec5bb914620e1a4dfd9e57fc89689428d5bb100",
+    "hresetintrin.h": "ea5012c0fe5e8818863fb65104783772f21dd278f5b4880e98451bb5d70f550a",
+    "keylockerintrin.h": "e0696fb307ea0944dd7cef129ccc83c230edf38d60bed826b8a1a8cecf82fb3c",
     "lwpintrin.h": "485b84552e9163bd7362e6353d5b2a5a3bce9c45d385d0c3224ad1ec543e790c",
     "mwaitxintrin.h": "e7dc6d77422aa1fcd6f26126dd98f6a88b2ff506ed75fd1538cc4b2aaf33ef8d",
     "raointintrin.h": "fcc60ade967bf5152675de42f9f48fe5b17b40ff432ab993159119ba2038c5e5",
     "rdpruintrin.h": "6d0b9af132bfbbc72f6a3821b9eedbbb7457fc43cd94ad73c08d1de72ed8b7f3",
+    "uintrintrin.h": "d34ec074087d3b827cdff359c4ce646f3563a94f335fab6ece28970e448d4bdb",
     "usermsrintrin.h": "03c169539a584284e2eabb5230f98bdf7e85772a41f7d6e93fef11485499da32",
 }
 CLANG_HEADERS_CACHE = _REPO_ROOT / "vendor" / "clang"
