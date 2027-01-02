@@ -1,6 +1,6 @@
 # Upstream sources
 
-simdref builds its catalog from upstream sources. Each entry gives URL, license, refresh cadence, and gaps measured by `tools/audit_coverage.py` against a local catalog build.
+simdref builds its catalog from upstream sources. Each entry gives URL, license, refresh cadence, and gaps measured by `tools/audit_coverage.py` against a local catalog build. `THIRD_PARTY_LICENSES.md` holds the licence texts that must go with the data.
 
 Run `python tools/audit_coverage.py report` for live coverage. Snapshot at `docs/coverage/summary.json`.
 
@@ -31,6 +31,19 @@ Run `python tools/audit_coverage.py report` for live coverage. Snapshot at `docs
 - Refresh: multiple times per year.
 - Gaps: some new AVX-512 refinements can lag.
 
+### Clang x86 headers
+
+- URL: <https://github.com/llvm/llvm-project>, `clang/lib/Headers`, at the commit `CLANG_COMMIT` in `src/simdref/ingest_sources.py`.
+- Format: Doxygen comments in C headers. `src/simdref/clang_docs.py` reads them. Only the instructions and intrinsics with no Intel text take them.
+- License: Apache-2.0 WITH LLVM-exception.
+
+### Wikipedia (x86)
+
+- URL: <https://en.wikipedia.org/wiki/List_of_x86_instructions> and its articles on discontinued, cryptographic and virtualization instructions.
+- Format: wiki tables. `tools/extract_wikipedia_x86.py` writes `src/simdref/wikipedia_x86.json`. Only the instructions with no vendor text and no Clang text take them, such as XOP, FMA4, TBM and 3DNow!. Each page names the article and its revision.
+- License: CC-BY-SA-4.0.
+- Limits: this is not vendor text. `INVLPGB` stays empty, because the article and the Linux kernel do not agree.
+
 ## Arm
 
 ### Arm ACLE intrinsics
@@ -49,6 +62,13 @@ Run `python tools/audit_coverage.py report` for live coverage. Snapshot at `docs
 - License: BSD 3-Clause, in `docs/notice.html` of the tarball. Arm also publishes a version of these files under a proprietary licence. The build does not use that version.
 - Refresh: follows the Arm architecture revision (yearly).
 - Gaps: none for A64. The build does not read the A32 and T32 instruction sets.
+
+### Sail model of the Arm architecture
+
+- URL: <https://github.com/rems-project/sail-arm>, `arm-v9.4-a`, at the commit that `src/simdref/ingest_sources.py` pins.
+- Format: Sail source. `src/simdref/arm_docs.py` takes the operation of each A64 instruction from it.
+- License: BSD 3-Clause Clear.
+- Gaps: the model is at v9.4-A, so 804 of the 4,657 A64 rows have no operation.
 
 ### Arm A64 ISA XML briefs (Exploration Tools)
 
