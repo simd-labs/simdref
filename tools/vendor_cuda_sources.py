@@ -1260,6 +1260,26 @@ def calls_in(body: str) -> tuple[set[str], set[str]]:
     return nvvm, nv
 
 
+def asm_opcodes(body: str) -> list[str]:
+    """PTX opcodes of the inline asm templates of a body, in order."""
+    ops: list[str] = []
+    for tail in body.split("asm")[1:]:
+        # The template is the string literals before the first operand colon.
+        pieces = tail.partition("(")[2].split('"')
+        template = ""
+        for index in range(1, len(pieces), 2):
+            template += pieces[index]
+            if ":" in pieces[index + 1] or ")" in pieces[index + 1]:
+                break
+        for statement in template.replace("\\n", " ").replace("\\t", " ").split(";"):
+            words = statement.strip(" {}").split()
+            if words and words[0].startswith("@"):
+                words = words[1:]
+            if words and words[0][0].isalpha() and words[0] not in ops:
+                ops.append(words[0])
+    return ops
+
+
 def classify(
     name: str, body: str, builtin_to_ptx: dict[str, list[str]], intr: dict | None = None
 ) -> tuple[str, list[str]]:
@@ -1288,7 +1308,7 @@ def classify(
             return ("full_chain", sorted(set(ptx_ops)))
         return ("partial_chain", sorted(set(ptx_ops)))
     if "__asm__" in body.lower() or "asm(" in body.lower():
-        return ("asm", [])
+        return ("asm", asm_opcodes(body))
     return ("plain", [])
 
 
