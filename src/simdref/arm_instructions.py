@@ -10,6 +10,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
+from simdref.arm_docs import holds
 from simdref.catkey import RULE_PLACEHOLDER_BY_FOLD, build_key, normalize_isa as _normalize_isa
 from simdref.htmltext import squash, strip_html
 from simdref.ingest_sources import read_local_arm_a64_xml_briefs
@@ -668,6 +669,23 @@ def _infer_aarchmrs_isa(group_path: list[str]) -> list[str]:
     return isa or ["A64"]
 
 
+def _refine_isa(isa: list[str], conditions: list[Any]) -> list[str]:
+    """Correct the group label by the features that the encoding needs."""
+
+    def needs(*absent: str) -> bool:
+        return not all(holds(condition, absent) for condition in conditions)
+
+    if isa == ["A64"] and needs("FEAT_AdvSIMD", "FEAT_FP"):
+        return ["NEON"]
+    # SVE2 code can also run as streaming SVE, so the test is without SME.
+    streaming = ("FEAT_SME", "FEAT_SSVE")
+    if isa == ["SVE"] and not needs(*streaming) and needs(*streaming, "FEAT_SVE2"):
+        return ["SVE2"]
+    if isa == ["SME"] and needs("FEAT_SME2"):
+        return ["SME2"]
+    return isa
+
+
 def _aarchmrs_title(node: dict[str, Any], operations: dict[str, Any]) -> str:
     """AARCHMRS title text for one instruction node, when the data carries it.
 
@@ -738,6 +756,7 @@ def _alias_children(
     seen_keys: dict[tuple[str, str], tuple[int, int]],
     records: list[InstructionRecord],
     set_syntax: Callable[[dict[str, Any], str, dict[str, Any], tuple[int, int]], None],
+    conditions: list[Any],
 ) -> None:
     """One named row per alias child of an instruction node (issue #65).
 
@@ -772,7 +791,7 @@ def _alias_children(
                 enc = (mask, match)
         encodings.append(enc)
     shared = {enc for enc, count in Counter(encodings).items() if enc != (0, 0) and count > 1}
-    isa = _infer_aarchmrs_isa(group_path)
+    isa = _refine_isa(_infer_aarchmrs_isa(group_path), conditions)
     target_title = _aarchmrs_title(node, operations)
     for alias, enc in zip(aliases, encodings):
         mask, match = (0, 0) if enc in shared else enc
@@ -851,12 +870,21 @@ def _records_from_aarchmrs_tree(payload: Any) -> list[InstructionRecord]:
             name = str(node.get("name") or "").strip()
             metadata["syntax"] = _claim_form(seen_syntax, mnemonic, form, enc, name)[1]
 
-    def walk(node: dict[str, Any], group_path: list[str]) -> None:
+    def walk(node: dict[str, Any], group_path: list[str], conditions: list[Any]) -> None:
         node_type = str(node.get("_type", ""))
+        conditions = [*conditions, node.get("condition")]
         if node_type.endswith("Instruction"):
             # Alias children get their own named rows first (issue #65).
             start = len(records)
-            _alias_children(node, group_path, operations, seen_keys, records, set_syntax)
+            _alias_children(
+                node,
+                group_path,
+                operations,
+                seen_keys,
+                records,
+                set_syntax,
+                conditions,
+            )
             alias_rows = records[start:]
             enc = _encodeset_mask_match(node.get("encoding"))
             if enc is None:
@@ -873,7 +901,7 @@ def _records_from_aarchmrs_tree(payload: Any) -> list[InstructionRecord]:
             if split is None:
                 return
             mnemonic, operand_form = split
-            isa = _infer_aarchmrs_isa(group_path)
+            isa = _refine_isa(_infer_aarchmrs_isa(group_path), conditions)
             form = _form_for(mnemonic, operand_form)
             node_opid = str(node.get("operation_id") or "").strip()
             metadata = {
@@ -953,7 +981,7 @@ def _records_from_aarchmrs_tree(payload: Any) -> list[InstructionRecord]:
         next_path = group_path + [name] if name else group_path
         for child in node.get("children", []) or []:
             if isinstance(child, dict):
-                walk(child, next_path)
+                walk(child, next_path, conditions)
 
     for top_node in top:
         if not isinstance(top_node, dict):
@@ -964,7 +992,7 @@ def _records_from_aarchmrs_tree(payload: Any) -> list[InstructionRecord]:
         # instruction set only (spec K2/K4).
         if set_name != "A64":
             continue
-        walk(top_node, [set_name])
+        walk(top_node, [set_name], [])
     return records
 
 

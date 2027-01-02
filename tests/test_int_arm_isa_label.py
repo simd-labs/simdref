@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import unittest
 
-from simdref.arm_instructions import _infer_aarchmrs_isa
+from simdref.arm_instructions import _infer_aarchmrs_isa, _refine_isa
 
 
 class InferIsaTests(unittest.TestCase):
@@ -27,6 +27,23 @@ class InferIsaTests(unittest.TestCase):
 
     def test_asimd_group_stays_neon(self):
         self.assertEqual(_infer_aarchmrs_isa(["A64", "A64", "asimd", "asimddiff"]), ["NEON"])
+
+    def test_features_correct_the_group_label(self):
+        def feature(name):
+            return {
+                "_type": "AST.Function",
+                "name": "IsFeatureImplemented",
+                "arguments": [{"_type": "AST.Identifier", "value": name}],
+            }
+
+        def either(a, b):
+            return {"_type": "AST.BinaryOp", "op": "||", "left": feature(a), "right": feature(b)}
+
+        self.assertEqual(_refine_isa(["A64"], [feature("FEAT_AdvSIMD")]), ["NEON"])
+        self.assertEqual(_refine_isa(["A64"], [feature("FEAT_MTE")]), ["A64"])
+        self.assertEqual(_refine_isa(["SVE"], [either("FEAT_SVE2", "FEAT_SME")]), ["SVE2"])
+        self.assertEqual(_refine_isa(["SVE"], [either("FEAT_SVE", "FEAT_SME")]), ["SVE"])
+        self.assertEqual(_refine_isa(["SME"], [feature("FEAT_SME2p1")]), ["SME2"])
 
 
 if __name__ == "__main__":
