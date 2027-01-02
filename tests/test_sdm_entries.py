@@ -192,16 +192,39 @@ def test_prose_keeps_each_line_and_each_paragraph(manual):
         (["treats 2", "^M ", "as"], "treats 2^M as"),
         (["<=2", "^p-M-1"], "<=2^(p-M-1)"),
         (["/ 2", "^(D \u2212 N)", ")"], "/ 2^(D \u2212 N))"),
-        # Footnote numbers and marks.
-        (["AVX10.2", "^1"], "AVX10.21"),
-        (["SRC2", "^1", "[63:0]"], "SRC21[63:0]"),
-        (["r/m8", "^1", ", imm8"], "r/m81, imm8"),
+        (["x", "^8", " + x", "^4"], "x^8 + x^4"),
+        (["floor(Signature", "^2", " / M)"], "floor(Signature^2 / M)"),
+        (["(log2b)", "^\u20131", " x"], "(log2b)^\u20131 x"),
+        # Footnote numbers go, other marks stay.
+        (["AVX10.2", "^1"], "AVX10.2"),
+        (["SRC2", "^1", "[63:0]"], "SRC2[63:0]"),
+        (["r/m8", "^1", ", imm8"], "r/m8, imm8"),
+        (["RFBM", "^2,3", " x"], "RFBM x"),
         (["the Intel", "^\u00ae", " 64"], "the Intel\u00ae 64"),
     ],
 )
 def test_exponent_is_marked(spans, text):
     raised = [{"text": span.removeprefix("^"), "flags": int(span[0] == "^")} for span in spans]
     assert "".join(span["text"] for span in intel._mark_exponents(raised)) == text
+
+
+def test_a_space_span_stays_and_a_bullet_marks_its_item():
+    def line(y, *spans):
+        return {
+            "spans": [
+                {"text": text, "size": size, "bbox": (x0, y, x0 + 4, y + size)}
+                for x0, size, text in spans
+            ]
+        }
+
+    lines = [
+        line(10, (46, 9, "see Table"), (91, 9, " "), (94, 9, "2-21.")),
+        line(30, (46, 14, "\u2022")),
+        line(33, (63, 9, "First item")),
+    ]
+    page = intel._prepare_page_from_pymupdf_dict({"blocks": [{"type": 0, "lines": lines}]})
+    assert page.title is None
+    assert [text for *_, text in page.body_lines] == ["see Table 2-21.", "\u2022 First item"]
 
 
 def test_last_entry_ends_with_its_chapter(manual):

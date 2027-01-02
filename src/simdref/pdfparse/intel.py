@@ -643,8 +643,8 @@ def _build_line_text(spans: list[tuple[float, str]]) -> str:
 
 
 def _mark_exponents(spans: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Write a raised text after a lone 2 as "2^63" or "2^(p-M)". Other raised
-    texts are footnote numbers and marks, which stay as they are."""
+    """Write a power as "2^63", "2^(p-M)" or "x^8" and drop a footnote number.
+    Other raised marks stay as they are."""
     out: list[dict[str, Any]] = []
     base = exponent = ""
     for span in spans:
@@ -652,9 +652,11 @@ def _mark_exponents(spans: list[dict[str, Any]]) -> list[dict[str, Any]]:
         raised = span.get("flags", 0) & 1 and text.strip()
         if raised and not exponent:
             line = "".join(done["text"] for done in out).rstrip()
-            if line.endswith("2") and not (line[-2:-1].isalnum() or line[-2:-1] == "."):
+            if _is_power_base(line, text.strip()):
                 base = out[-1]["text"].rstrip()
                 exponent = " "
+            elif _is_footnote_mark(text):
+                continue
         if not (raised and exponent):
             exponent = ""
             out.append(span)
@@ -665,6 +667,24 @@ def _mark_exponents(spans: list[dict[str, Any]]) -> list[dict[str, Any]]:
             power = f"({power})"
         out[-1] = {**out[-1], "text": f"{base}^{power}" + " " * exponent.endswith(" ")}
     return out
+
+
+def _is_power_base(line: str, power: str) -> bool:
+    before = line[-2:-1]
+    return (
+        line.endswith("2")
+        and not (before.isalnum() or before == ".")
+        or line.endswith("x")
+        and not before.isalnum()
+        or line.endswith("Signature")
+        or line.endswith(")")
+        and power[0] in "-\u2013\u2212"
+    )
+
+
+def _is_footnote_mark(text: str) -> bool:
+    """A footnote number or table letter: "1", "2,3" or "b,c"."""
+    return all(len(p) == 1 and (p.isdecimal() or p in "abc") for p in text.strip().split(","))
 
 
 def _line_is_tabular_noise(text: str) -> bool:
@@ -685,6 +705,7 @@ def _prepare_page_from_pymupdf_dict(text_dict: dict[str, Any]) -> _PreparedPage:
     title_lines: list[str] = []
     body_lines: list[tuple[float, float, float, str]] = []
 
+    bullet = ""
     for block_idx, block in enumerate(text_dict.get("blocks", [])):
         if block.get("type") != 0:
             continue
@@ -696,6 +717,9 @@ def _prepare_page_from_pymupdf_dict(text_dict: dict[str, Any]) -> _PreparedPage:
             for span in _mark_exponents(line.get("spans", [])):
                 text = span.get("text", "")
                 if not text.strip():
+                    # A space can be a span of its own: "Table" " " "2-21".
+                    if spans:
+                        spans[-1] = (spans[-1][0], spans[-1][1].rstrip() + " ")
                     continue
                 bbox = span.get("bbox", (0.0, 0.0, 0.0, 0.0))
                 x0 = float(bbox[0])
@@ -711,6 +735,10 @@ def _prepare_page_from_pymupdf_dict(text_dict: dict[str, Any]) -> _PreparedPage:
             text = _build_line_text(sorted(spans, key=lambda item: item[0]))
             if not text:
                 continue
+            # A list bullet is large and is a line of its own, before its item.
+            if text == "\u2022":
+                bullet = "\u2022 "
+                continue
             top = min(tops)
             # The longest span has the size of the line. A symbol can be larger.
             _length, dominant_size = max((len(t), size) for (_, t), size in zip(spans, sizes))
@@ -723,7 +751,8 @@ def _prepare_page_from_pymupdf_dict(text_dict: dict[str, Any]) -> _PreparedPage:
                 continue
             if _line_is_tabular_noise(text):
                 continue
-            body_lines.append((top, dominant_size, x0, text))
+            body_lines.append((top, dominant_size, x0, bullet + text))
+            bullet = ""
 
     title_text = " ".join(title_lines).strip()
     parsed_title = parse_instruction_title(title_text) if title_text else None
@@ -983,7 +1012,7 @@ def parse_intel_sdm(
             else:
                 min_x0 = min(x0 for x0, _ in filtered)
                 prose_lines = [
-                    text.replace("  ", " ")
+                    (x0, text.replace("  ", " "))
                     for x0, text in filtered
                     if text.count("  ") < 2
                     and (
@@ -996,12 +1025,21 @@ def parse_intel_sdm(
                 # punctuation.  Bullet/numbered list items also start new
                 # paragraphs.
                 paragraphs: list[str] = []
-                for line in prose_lines:
+                item_x0 = None
+                for x0, line in prose_lines:
+                    # Text left of a list item is not a part of the item.
+                    ends_list = item_x0 is not None and x0 < item_x0 - 2
+                    if line.startswith(("\u2022", "\u2014 ")):
+                        item_x0 = x0
+                    elif ends_list:
+                        item_x0 = None
                     if not paragraphs or line in large_lines or paragraphs[-1] in large_lines:
                         paragraphs.append(line)
-                    elif paragraphs[-1][-1:] in ".):;":
+                    elif ends_list or paragraphs[-1][-1:] in ".):;":
                         paragraphs.append(line)
-                    elif line[:1] in ("\u2022", "\u2013") or _is_numbered_item(line):
+                    elif line.startswith(("\u2022", "\u2013", "\u2014 ")) or _is_numbered_item(
+                        line
+                    ):
                         # Bullet points or numbered list items.
                         paragraphs.append(line)
                     elif paragraphs[-1].endswith("-"):
