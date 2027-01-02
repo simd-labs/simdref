@@ -113,8 +113,8 @@ except ImportError:  # pragma: no cover - allows non-TUI test environments
     events = _TextualStub()
 
 from simdref.display import (
-    _CODE_SECTION_LANG,
     _EXPANDED_SECTIONS,
+    _section_lang,
     DEFAULT_ENABLED_ISAS,
     DEFAULT_SUBS,
     FAMILY_SUB_ORDER,
@@ -2336,7 +2336,7 @@ class SimdrefApp(App):
     def _append_one_section(
         self, payload: list[tuple], title: str, body: str, math: bool = False
     ) -> None:
-        lang = "tex" if math else _CODE_SECTION_LANG.get(title)
+        lang = "tex" if math else _section_lang(title)
         renderable = Syntax(body, lang, theme="monokai", word_wrap=True) if lang else body
         expanded = title in _EXPANDED_SECTIONS
         payload.append(("collapsible", renderable, title, not expanded))

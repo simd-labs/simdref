@@ -14,6 +14,7 @@ from pathlib import Path
 
 import pytest
 
+from simdref.display import _section_markdown
 from simdref.export import export_site_data
 from simdref.models import Catalog, InstructionRecord, IntrinsicRecord, SourceVersion
 
@@ -95,3 +96,7 @@ def test_tui_sections_render_in_record_order():
     payload = app._build_instruction_payload(_catalog().instructions[0])
     headings = [entry[2] for entry in payload if entry[0] == "collapsible"]
     assert headings == PAGE_ORDER
+
+
+def test_the_operation_of_a_named_intrinsic_is_code_in_markdown():
+    assert "```asm\nA := B\n```" in _section_markdown("Operation of _aadd_i32", "A := B")

@@ -637,7 +637,7 @@ def _split_paragraphs(text: str) -> list[str]:
 
 def _section_markdown(title: str, body: str) -> str:
     """Code sections as fenced blocks, prose with the catalog line breaks kept."""
-    lang = _CODE_SECTION_LANG.get(title)
+    lang = _section_lang(title)
     if lang:
         return f"## {title}\n\n```{lang}\n{body.strip()}\n```"
     paragraphs = _split_paragraphs(body.strip())
@@ -1166,6 +1166,11 @@ _CODE_SECTION_LANG = {
 }
 
 
+def _section_lang(title: str) -> str | None:
+    """Syntax language of a code section. "Operation of X" is one too."""
+    return _CODE_SECTION_LANG.get("Operation" if title.startswith("Operation of ") else title)
+
+
 def doc_math_fields(item) -> set[str]:
     """Section names whose stored text is TeX math source."""
     return {name for name, text in item.doc_sections.items() if "\\(" in text}
@@ -1457,7 +1462,7 @@ def _print_section(title: str, body: str, expand: bool = True, math: bool = Fals
         console.print(summary)
         return
 
-    lang = "tex" if math else _CODE_SECTION_LANG.get(title)
+    lang = "tex" if math else _section_lang(title)
     if lang:
         syntax = Syntax(body, lang, theme="monokai", word_wrap=True)
         console.print(Panel(syntax, title=Text(title), border_style="dim"))
