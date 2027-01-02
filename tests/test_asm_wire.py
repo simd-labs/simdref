@@ -138,9 +138,9 @@ class TestConsumers:
             conn.close()
         assert body == expect
         assert body is not None and "Full page" not in body
-        # A row with no source url still shows the web link, keyed by the web
-        # app entry key (db_key).
-        assert "**url.** " not in body
+        # A row shows the web link, keyed by the web app entry key (db_key),
+        # with and without a source url of its own.
+        assert ("**url.** " in body) == ("url" in ret.metadata)
         assert f"[simdref]({lsp.web_deep_link('instruction', ret.db_key)})" in body
 
     def test_annotate_stream_reads_the_byte_identity_record(self, tmp_path, monkeypatch):

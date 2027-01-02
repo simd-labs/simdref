@@ -20,7 +20,7 @@ from simdref.arm_docs import (
 )
 from simdref.catkey import RULE_PLACEHOLDER_BY_FOLD, build_key, normalize_isa as _normalize_isa
 from simdref.htmltext import squash, strip_html
-from simdref.ingest_sources import read_local_arm_a64_xml_briefs
+from simdref.ingest_sources import read_local_arm_a64_xml_briefs, read_local_arm_a64_xml_urls
 from simdref.models import InstructionRecord
 
 
@@ -869,11 +869,14 @@ def _records_from_aarchmrs_tree(payload: Any) -> list[InstructionRecord]:
     raw_operations = payload.get("operations")
     operations: dict[str, Any] = raw_operations if isinstance(raw_operations, dict) else {}
     rules: dict[str, Any] = payload.get("assembly_rules") or {}
+    urls = read_local_arm_a64_xml_urls()
 
     def set_syntax(
         metadata: dict[str, Any], mnemonic: str, node: dict[str, Any], enc: tuple[int, int]
     ) -> None:
-        """Give a row the text that the displays show in place of its key."""
+        """Give a row its page address and the text that the displays show in place of its key."""
+        if url := urls.get(str(node.get("operation_id") or "").strip().upper()):
+            metadata["url"] = url
         if rules:
             form = _manual_form(mnemonic, node["assembly"], rules)
             name = str(node.get("name") or "").strip()

@@ -17,7 +17,12 @@ import pytest
 import simdref.arm_instructions as arm_instructions
 from simdref import ingest_sources
 from simdref.arm_instructions import parse_arm_instruction_payload
-from simdref.ingest_sources import a64xml_briefs_from_xml, parse_a64xml_briefs
+from simdref.ingest_sources import (
+    ARM_A64_XML_INDEXES,
+    a64xml_briefs_from_xml,
+    parse_a64xml_briefs,
+    parse_a64xml_urls,
+)
 
 FIXTURES = Path(__file__).parent / "fixtures" / "issue_65" / "a64_xml"
 RELEASE = "ISA_A64_xml_A_profile-2026-06"
@@ -45,6 +50,11 @@ def xml_archive(tmp_path, monkeypatch):
         dtd = tmp_path / "junk.dtd"
         dtd.write_text("<!ELEMENT toptitle EMPTY>\n", encoding="utf-8")
         tf.add(dtd, arcname=f"{RELEASE}/junk.dtd")
+        for index in ARM_A64_XML_INDEXES:
+            listing = tmp_path / index
+            iform = '<iform iformfile="abs.xml"/>' if index == "index.xml" else ""
+            listing.write_text(f"<alphaindex>{iform}</alphaindex>", encoding="utf-8")
+            tf.add(listing, arcname=f"{RELEASE}/{index}")
     monkeypatch.setattr(ingest_sources, "LOCAL_ARM_A64_XML_ARCHIVES", [archive])
     arm_instructions._a64xml_summaries.cache_clear()
     yield archive
@@ -318,3 +328,10 @@ def test_conflicting_brief_without_operation_id_gives_none(xml_archive):
     # CBHI has conflicting briefs and the row names no file, so it keeps its
     # generated text (#65 m1 round 2).
     assert _summary(rows, "CBHI") == "Cbhi is an Arm instruction."
+
+
+def test_page_address_comes_from_the_index_and_the_brief(xml_archive):
+    assert parse_a64xml_urls(xml_archive) == {
+        "ABS": "https://developer.arm.com/documentation/ddi0602/2026-06/Base-Instructions/"
+        "ABS--Absolute-value-"
+    }

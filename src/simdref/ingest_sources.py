@@ -702,6 +702,49 @@ def read_local_arm_a64_xml_briefs() -> tuple[dict[str, str], dict[str, str]]:
     return {}, {}
 
 
+# The instruction list of each release index and its folder in ddi0602.
+ARM_A64_XML_INDEXES = {
+    "index.xml": "Base-Instructions",
+    "fpsimdindex.xml": "SIMD-FP-Instructions",
+    "sveindex.xml": "SVE-Instructions",
+    "mortlachindex.xml": "SME-Instructions",
+}
+
+
+def parse_a64xml_urls(archive: Path) -> dict[str, str]:
+    """ddi0602 page address by XML file name, uppercased like an ``operation_id``."""
+    release = Path(ARM_A64_XML_URL).name.removesuffix(".tar.gz")
+    base = f"https://developer.arm.com/documentation/ddi0602/{release[-7:]}"
+    urls: dict[str, str] = {}
+    # One pass: a seek backwards in a gzip tar decompresses it again.
+    with tarfile.open(archive, "r|*") as tf:
+        files = {
+            member.name.removeprefix(f"{release}/"): tf.extractfile(member).read()
+            for member in tf
+            if member.name.startswith(f"{release}/") and member.name.endswith(".xml")
+        }
+    for index, folder in ARM_A64_XML_INDEXES.items():
+        if index not in files:
+            raise ValueError(f"no {index} in {archive}")
+        for iform in ET.fromstring(files[index]).iter("iform"):
+            name = iform.get("iformfile") or ""
+            page = ET.fromstring(files[name])
+            brief = "".join(page.find("./desc/brief").itertext()).strip()
+            title = f"{page.findtext('heading')}: {brief}."
+            slug = "".join(c if c.isascii() and c.isalnum() else "-" for c in title)
+            urls[name.removesuffix(".xml").upper()] = f"{base}/{folder}/{slug}"
+    if not urls:
+        raise ValueError(f"no instruction pages in {archive}")
+    return urls
+
+
+def read_local_arm_a64_xml_urls() -> dict[str, str]:
+    for archive in LOCAL_ARM_A64_XML_ARCHIVES:
+        if archive.exists():
+            return parse_a64xml_urls(archive)
+    return {}
+
+
 def _fetch_arm_intrinsics_site() -> tuple[str, SourceVersion]:
     texts = [
         _fetch_text(url)
