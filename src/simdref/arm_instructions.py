@@ -10,7 +10,14 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
-from simdref.arm_docs import holds
+from simdref.arm_docs import (
+    SAIL_OLDER_THAN,
+    encoding_text,
+    feature_lines,
+    holds,
+    operands_text,
+    sail_operation,
+)
 from simdref.catkey import RULE_PLACEHOLDER_BY_FOLD, build_key, normalize_isa as _normalize_isa
 from simdref.htmltext import squash, strip_html
 from simdref.ingest_sources import read_local_arm_a64_xml_briefs
@@ -757,6 +764,7 @@ def _alias_children(
     records: list[InstructionRecord],
     set_syntax: Callable[[dict[str, Any], str, dict[str, Any], tuple[int, int]], None],
     conditions: list[Any],
+    sections: Callable[..., dict[str, str]],
 ) -> None:
     """One named row per alias child of an instruction node (issue #65).
 
@@ -833,6 +841,7 @@ def _alias_children(
                 architecture="arm",
                 isa=row_isa,
                 metadata=metadata,
+                description=sections(alias, mnemonic, [*conditions, alias.get("condition")]),
                 source="arm-a64",
                 enc_bits=32 if mask else 0,
                 enc_mask=mask,
@@ -870,6 +879,28 @@ def _records_from_aarchmrs_tree(payload: Any) -> list[InstructionRecord]:
             name = str(node.get("name") or "").strip()
             metadata["syntax"] = _claim_form(seen_syntax, mnemonic, form, enc, name)[1]
 
+    def sections(
+        node: dict[str, Any],
+        mnemonic: str,
+        conditions: list[Any],
+        enc: tuple[int, int] | None = None,
+    ) -> dict[str, str]:
+        """The description sections. An alias has no *enc*: its target adds those parts."""
+        out: dict[str, str] = {}
+        if enc is not None and node.get("encoding"):
+            out["Encoding"] = encoding_text(node["encoding"])
+        if rules and (text := operands_text(node, rules)):
+            out["Operands"] = text
+        features = feature_lines(conditions)
+        if features:
+            out["Required features"] = features
+        opid = str(node.get("operation_id") or "").strip()
+        # The Sail model is older than these features and does not show what they change.
+        if enc is not None and not any(name in features for name in SAIL_OLDER_THAN):
+            if text := sail_operation(opid, mnemonic, *enc):
+                out["Operation"] = text
+        return out
+
     def walk(node: dict[str, Any], group_path: list[str], conditions: list[Any]) -> None:
         node_type = str(node.get("_type", ""))
         conditions = [*conditions, node.get("condition")]
@@ -884,6 +915,7 @@ def _records_from_aarchmrs_tree(payload: Any) -> list[InstructionRecord]:
                 records,
                 set_syntax,
                 conditions,
+                sections,
             )
             alias_rows = records[start:]
             enc = _encodeset_mask_match(node.get("encoding"))
@@ -927,6 +959,7 @@ def _records_from_aarchmrs_tree(payload: Any) -> list[InstructionRecord]:
                             architecture="arm",
                             isa=isa,
                             metadata=metadata | {"syntax": f"{cond_mnemonic} (<label>)"},
+                            description=sections(node, mnemonic, conditions, (enc_mask, enc_match)),
                             source="arm-a64",
                             enc_bits=enc_bits,
                             enc_mask=enc_mask | 0xF,
@@ -949,6 +982,15 @@ def _records_from_aarchmrs_tree(payload: Any) -> list[InstructionRecord]:
                     alias_row.metadata["aliasof"] = form
                 return
             set_syntax(metadata, mnemonic, node, (enc_mask, enc_match))
+            description = sections(node, mnemonic, conditions, (enc_mask, enc_match))
+            # An alias has the encoding and the operation of its target.
+            shared = {k: v for k, v in description.items() if k in ("Encoding", "Operation")}
+            for alias_row in alias_rows:
+                alias_row.description = {
+                    "Alias": f"Alias of {metadata.get('syntax', form)}.",
+                    **alias_row.description,
+                    **shared,
+                }
             summary = _aarchmrs_title(node, operations) or _generated_summary(
                 mnemonic, isa, node_opid
             )
@@ -962,6 +1004,7 @@ def _records_from_aarchmrs_tree(payload: Any) -> list[InstructionRecord]:
                     architecture="arm",
                     isa=isa,
                     metadata=metadata,
+                    description=description,
                     source="arm-a64",
                     enc_bits=enc_bits,
                     enc_mask=enc_mask,

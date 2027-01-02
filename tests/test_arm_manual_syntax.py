@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 
+from simdref import arm_docs
 from simdref.arm_instructions import parse_arm_instruction_payload
 from simdref.display import console
 from simdref.ingest_catalog import link_records
@@ -281,3 +282,53 @@ def test_each_title_finds_its_row(conn, monkeypatch, title):
 )
 def test_title_mnemonic(title, mnemonic):
     assert title_mnemonic(title) == mnemonic
+
+
+def _has(name: str) -> dict:
+    return {
+        "_type": "AST.Function",
+        "name": "IsFeatureImplemented",
+        "arguments": [{"_type": "AST.Identifier", "value": name}],
+    }
+
+
+# Two clauses: the first fixes bits 31:24 to 3 (the LDR node), the second to 4.
+SAIL = "\n".join(
+    f"""function decode_ldr_aarch64_{name} (Rd) = {{
+    execute_{name}(Rd)
+}}
+
+function execute_{name} (d) = {{
+    ()
+}}
+
+function clause __DecodeA64 ((pc, ([{bits}, {", ".join(["_"] * 24)}] as op))) = {{
+    decode_{"ldr_aarch64_" + name}(Rd)
+}}
+"""
+    for name, bits in (
+        ("mine", "bitzero, " * 6 + "bitone, bitone"),
+        ("other", "bitzero, " * 5 + "bitone, bitzero, bitzero"),
+    )
+)
+
+
+def test_row_has_the_encoding_operands_features_and_operation(tmp_path, monkeypatch):
+    sail = tmp_path / "instrs64.sail"
+    sail.write_text(SAIL, encoding="utf-8")
+    monkeypatch.setattr(arm_docs, "LOCAL_ARM_SAIL_FILES", [sail])
+    node = _node("ldr", 3, "LDR", SPACE, _rule("Vd"), COMMA, _rule("Ta__3"))
+    node["condition"] = _has("FEAT_FP")
+    node["encoding"]["values"].append(
+        {"name": "Rd", "range": {"start": 0, "width": 5}, "value": {"value": "'xxxxx'"}}
+    )
+    node["_meta"] = {"encoded_in": {"<Vd>": [{"value": "Rd"}], "<Ta>": [{"value": "Rd"}]}}
+    sections = _records([node])[0].description
+    assert sections["Encoding"] == "31:24  00000011\n4:0    Rd"
+    assert sections["Operands"] == "<Vd>: Encoded in Rd.\n<Ta>: 8H. Encoded in Rd."
+    assert sections["Required features"] == "FEAT_FP"
+    assert "BSD 3-Clause Clear" in sections["Operation"]
+    assert "function execute_mine" in sections["Operation"]
+    assert "execute_other" not in sections["Operation"]
+    node["condition"] = _has("FEAT_SVE2p2")
+    assert "Operation" not in _records([node])[0].description

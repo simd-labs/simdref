@@ -117,6 +117,16 @@ ARM_A64_XML_SIZE = 34182920
 ARM_A64_XML_SHA256 = "63a01a1696483bbe2edfef9e0f0cd053d6c1c619ec0587876cb7a60bb344f354"
 ARM_A64_XML_CACHE = _REPO_ROOT / "vendor" / "arm" / Path(ARM_A64_XML_URL).name
 LOCAL_ARM_A64_XML_ARCHIVES = [ARM_A64_XML_CACHE]
+# Sail model of Arm, the source of the instruction operation text.
+ARM_SAIL_COMMIT = "329d5009fe33afcf6fa2cda0e52c1c1ed3d8a1d8"
+ARM_SAIL_SHA256 = {
+    "instrs64.sail": "f46630385fb146b2f74254566a16528ae2c26d41246fca84beeb49a8d35c7fc8",
+    "instrs64_sme.sail": "140011acfc5e499cb301ac8c57a162032edb44db69d34d9e968074d7682fb6f0",
+    "instrs64_sve.sail": "fbeab0947bf0e7ac46a0c0432572846ec3c8af7e3b9778033af10616e675a0da",
+}
+LOCAL_ARM_SAIL_FILES = [
+    _REPO_ROOT / "vendor" / "arm" / "sail-arm" / name for name in ARM_SAIL_SHA256
+]
 LOCAL_RISCV_UNIFIED_DB_JSONS = [
     _REPO_ROOT / "vendor" / "riscv" / "unified_db_bundle.json",
     _REPO_ROOT / "vendor" / "riscv" / "unified_db_instructions.json",
@@ -586,6 +596,22 @@ def refresh_local_arm_a64_xml_archive(
     return target
 
 
+def refresh_local_arm_sail() -> None:
+    """Download the pinned Sail instruction files into ``vendor/arm/sail-arm/``."""
+    repo = "https://raw.githubusercontent.com/rems-project/sail-arm"
+    for target in LOCAL_ARM_SAIL_FILES:
+        if target.exists() and _sha256(target) == ARM_SAIL_SHA256[target.name]:
+            continue
+        target.parent.mkdir(parents=True, exist_ok=True)
+        tmp = target.with_suffix(".part")
+        url = f"{repo}/{ARM_SAIL_COMMIT}/arm-v9.4-a/src/{target.name}"
+        tmp.write_bytes(_fetch_text(url).encode("utf-8"))
+        if _sha256(tmp) != ARM_SAIL_SHA256[target.name]:
+            tmp.unlink()
+            raise SourceUnavailableError(f"{target.name} failed the pinned sha256 check.")
+        tmp.replace(target)
+
+
 def a64xml_briefs_from_xml(text: str) -> dict[str, str]:
     """``<desc><brief>`` text of one A64 ISA XML file, keyed by its names.
 
@@ -762,6 +788,7 @@ def fetch_arm_a64_data() -> tuple[str, SourceVersion]:
         refresh_local_arm_a64_xml_archive()
     except Exception:
         pass
+    refresh_local_arm_sail()
     local = _read_local_text(LOCAL_ARM_A64_JSONS, "arm-a64", "local-json")
     if local is not None:
         return local

@@ -1147,12 +1147,20 @@ def instruction_metadata_rows(item) -> list[tuple[str, str]]:
 
 
 # Sections that are always shown expanded.
-_EXPANDED_SECTIONS: set[str] = {"Opcode & Modes", "Operand Encoding"}
+_EXPANDED_SECTIONS: set[str] = {
+    "Opcode & Modes",
+    "Operand Encoding",
+    "Alias",
+    "Encoding",
+    "Operands",
+    "Required features",
+}
 
 # Syntax language per code section.
 _CODE_SECTION_LANG = {
     "Operation": "asm",
     "ACLE Operation": "asm",
+    "Encoding": "text",
     "Intrinsic Equivalents": "c",
     "Header definition": "c",
 }

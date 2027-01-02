@@ -35,6 +35,7 @@ def test_offline_lookup_finds_vendored_2025_09_archive(monkeypatch, tmp_path):
         [vendor_dir / entry.name for entry in src.LOCAL_ARM_A64_ARCHIVES],
     )
     monkeypatch.setattr(src, "LOCAL_ARM_A64_JSONS", [])
+    monkeypatch.setattr(src, "LOCAL_ARM_SAIL_FILES", [])
     monkeypatch.setattr(src.httpx, "Client", _BlockedClient)
 
     text, version = src.fetch_arm_a64_data()
