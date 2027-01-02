@@ -1154,6 +1154,7 @@ _CODE_SECTION_LANG = {
     "Operation": "asm",
     "ACLE Operation": "asm",
     "Intrinsic Equivalents": "c",
+    "Header definition": "c",
 }
 
 

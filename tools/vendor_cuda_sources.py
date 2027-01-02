@@ -54,6 +54,7 @@ TD_PATHS = {
     "NVPTXInstrInfo.td": "llvm/lib/Target/NVPTX/NVPTXInstrInfo.td",
 }
 
+HEADER_BASE = f"https://github.com/llvm/llvm-project/blob/{LLVM_ORG_REF}/clang/lib/Headers"
 MATH_DOC_URL = "https://docs.nvidia.com/cuda/cuda-math-api/group__CUDA__MATH__INTRINSIC__FUNC.html"
 
 
@@ -1602,6 +1603,11 @@ def main() -> None:
             doc_url = f"{MATH_DOC_URL}#{name}"
         else:
             doc_url = f"https://docs.nvidia.com/cuda/cuda-c-programming-guide/index.html#{name}"
+        # A page without vendor documentation shows the clang definition.
+        header_url = f"{HEADER_BASE}/{intr['header']}"
+        definition = {}
+        if not intr.get("_is_macro") and not intr.get("_is_builtin_var"):
+            definition["Header definition"] = f"{intr['signature']} {{\n  {body}\n}}"
 
         rec = {
             "name": name,
@@ -1619,9 +1625,9 @@ def main() -> None:
             "arch_guard": "",
             "min_sm": "",
             "min_ptx": "",
-            "metadata": {"classification": cls},
+            "metadata": {"classification": cls, "header_url": header_url},
             "source": "clang-cuda-headers",
-            "doc_sections": {},
+            "doc_sections": definition,
             "notes": [],
             "aliases": [],
         }
@@ -1630,6 +1636,9 @@ def main() -> None:
             existing = seen[name]
             if rec["signature"] not in existing["aliases"]:
                 existing["aliases"].append(rec["signature"])
+                for title, text in rec["doc_sections"].items():
+                    prior = existing["doc_sections"].get(title)
+                    existing["doc_sections"][title] = f"{prior}\n{text}" if prior else text
             for op in rec["instructions"]:
                 if op not in existing["instructions"]:
                     existing["instructions"].append(op)

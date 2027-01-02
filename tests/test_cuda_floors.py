@@ -159,3 +159,22 @@ def test_builtin_variable_fields_carry_their_variable():
         "};\n"
     )
     assert [a["field"] for a in tool.parse_builtin_vars(header)] == ["zqIdx.x"]
+
+
+def test_undocumented_row_shows_its_clang_definition(tmp_path, monkeypatch):
+    from simdref.cuda import apply_cuda_docs, parse_cuda_intrinsics_payload
+
+    tool = _load_tool()
+    sources = {
+        "__clang_cuda_math.h": "__device__ int __zq(int a) { return a; }\n",
+        "__clang_cuda_builtin_vars.h": "struct __cuda_builtin_zqIdx_t {\n"
+        "  __CUDA_DEVICE_BUILTIN(x,__nvvm_read_ptx_sreg_tid_x());\n};\n",
+    }
+    monkeypatch.setattr(tool, "_fetch", lambda url: sources.get(url.rsplit("/", 1)[1], ""))
+    monkeypatch.setattr("sys.argv", ["vendor", "--out-dir", str(tmp_path)])
+    tool.main()
+    rows = parse_cuda_intrinsics_payload((tmp_path / "cuda_intrinsics.json").read_text())
+    row = next(r for r in rows if r.name == "__zq")
+    apply_cuda_docs([row], {}, {})
+    assert row.doc_sections == {"Header definition": "int __zq(int a) {\n  return a;\n}"}
+    assert row.url == f"{tool.HEADER_BASE}/__clang_cuda_math.h"

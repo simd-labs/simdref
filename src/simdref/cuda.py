@@ -32,7 +32,7 @@ def parse_cuda_intrinsics_payload(text: str) -> list[IntrinsicRecord]:
         metadata = item.get("metadata", {})
         classification = metadata.get("classification", "")
         record_metadata = {"classification": classification}
-        for key in ("min_sm", "min_ptx", "min_sm_from", "min_ptx_from"):
+        for key in ("min_sm", "min_ptx", "min_sm_from", "min_ptx_from", "header_url"):
             value = str(item.get(key) or metadata.get(key) or "").strip()
             if value:
                 record_metadata[key] = value
@@ -242,7 +242,7 @@ def apply_cuda_docs(
     caller over the header call graph, then a documented name contained
     in the row name or in a builtin it reaches. The chosen entry stores
     its caller in metadata["doc_via"] on the fallback tiers. A name with
-    no entry keeps no URL and keeps the header signature.
+    no entry links to its clang header and keeps the header signature.
     """
     ulp = docs.get("ulp") or {}
     documented: dict[str, tuple[dict, str]] = {}
@@ -268,7 +268,7 @@ def apply_cuda_docs(
             if via:
                 hit = documented[via]
         if hit is None:
-            row.url = ""
+            row.url = row.metadata.get("header_url", "")
             continue
         entry, source = hit
         anchor = str(entry.get("anchor") or "")
