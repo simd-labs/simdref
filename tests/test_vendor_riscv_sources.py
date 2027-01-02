@@ -258,6 +258,42 @@ vfmacc.vf vd, rs1, vs2, vm    # vd[i] = (f[rs1] * vs2[i]) + vd[i]
 # FP negate multiply-accumulate
 vfnmacc.vv vd, vs1, vs2, vm   # vd[i] = -(vs1[i] * vs2[i]) - vd[i]
 ----
+
+=== Vector Single-Width Integer Add
+
+Integer adds are provided.
+
+----
+# Integer adds.
+vadd.vx vd, vs2, rs1, vm
+vrsub.vx vd, vs2, rs1, vm
+----
+"""
+
+# One execute clause for a group, as in the vector files of sail-riscv.
+SAIL_VECTOR = """\
+mapping encdec_fx : fx <-> bits(6) = {
+  FX_ADD <-> 0b000000,
+  FX_SUB <-> 0b000010,
+}
+
+mapping clause encdec = VXT(funct6, vm, vs2, rs1, vd)
+  <-> encdec_fx(funct6) @ vm @ encdec_vreg(vs2) @ encdec_reg(rs1) @ 0b100 @ encdec_vreg(vd) @ 0b1010111
+
+function clause execute VXT(funct6, vm, vs2, rs1, vd) = {
+  match funct6 {
+    FX_ADD => add(vm),
+    FX_SUB => sub(vm)
+  }
+}
+
+mapping fx_mnemonic : fx <-> string = {
+  FX_ADD <-> "vadd.vx",
+  FX_SUB <-> "vsub.vx",
+}
+
+mapping clause assembly = VXT(funct6, vm, vs2, rs1, vd)
+  <-> fx_mnemonic(funct6) ^ spc() ^ vreg_name(vd)
 """
 
 MANUAL_CRYPTO = """\
@@ -284,15 +320,40 @@ def test_manual_gives_each_vector_page_its_own_line(tmp_path, monkeypatch):
     (source / "zvbb.adoc").write_text(MANUAL_CRYPTO)
     monkeypatch.setattr(vendor, "git_rev", lambda _repo: "c0ffee")
     empty = {"summary": "", "description": "", "operation": ""}
-    rows = {m: {"mnemonic": m, **empty} for m in ("vfmacc.vf", "vandn.vv")}
-    vendor.add_manual(rows, tmp_path)
+    mnemonics = ("vfmacc.vf", "vandn.vv", "vadd.vx", "vrsub.vx")
+    rows = {m: {"mnemonic": m, "encoding": [], **empty} for m in mnemonics}
+    # A loop of the unified-db that ignores the mask, and no operation at all.
+    rows["vadd.vx"]["operation"] = "unmasked loop"
+    rows["vadd.vx"]["encoding"] = [["", 32, 0xFC00707F, 0x00004057]]
+    sail = tmp_path / "sail" / "model"
+    sail.mkdir(parents=True)
+    (sail / "v.sail").write_text(SAIL_VECTOR)
+    vendor.add_manual(rows, tmp_path, tmp_path / "sail")
+    add = rows["vadd.vx"]
+    assert "add(vm)" in add["operation"] and "sub(vm)" not in add["operation"]
+    assert "clause VXT (BSD-2-Clause)" in add["source"] and "v.sail?plain=1#L9" in add["source"]
+    # A line that is only syntax is no operation.
+    assert add["syntax"].startswith("# Integer adds.")
+    assert rows["vrsub.vx"]["operation"] == "" and "vrsub.vx vd" in rows["vrsub.vx"]["syntax"]
     macc = rows["vfmacc.vf"]
     assert macc["description"].startswith("All four varieties")
     lines = [line for line in macc["operation"].splitlines() if not line.startswith("#")]
     assert [line.split()[0] for line in lines] == ["vfmacc.vf"]
-    assert "(CC BY 4.0)" in macc["manual"] and "c0ffee/src/unpriv/" in macc["manual"]
+    assert "(CC BY 4.0)" in macc["source"] and "c0ffee/src/unpriv/" in macc["source"]
     assert rows["vandn.vv"]["summary"] == "Bitwise And-Not."
     assert rows["vandn.vv"]["operation"].startswith("function clause execute")
+
+
+def test_sail_clause_with_another_funct6_is_refused(tmp_path, monkeypatch):
+    sail = tmp_path / "model"
+    sail.mkdir()
+    (sail / "v.sail").write_text(SAIL_VECTOR.replace("FX_ADD <-> 0b000000", "FX_ADD <-> 0b000001"))
+    monkeypatch.setattr(vendor, "git_rev", lambda _repo: "c0ffee")
+    monkeypatch.setattr(vendor, "manual_entries", lambda *_a: {})
+    row = {"mnemonic": "vadd.vx", "summary": "", "description": "", "operation": ""}
+    row["encoding"] = [["", 32, 0xFC00707F, 0x00004057]]
+    with pytest.raises(SystemExit, match="another funct6"):
+        vendor.add_manual({"vadd.vx": row}, tmp_path, tmp_path)
 
 
 def test_unified_db_emphasis_marks_are_removed(tmp_path):

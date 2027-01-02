@@ -333,6 +333,12 @@ def _listing_lines(blocks: list[tuple[str, list[str]]]) -> dict[str, tuple[bool,
     return found
 
 
+def _has_formula(lines: str) -> bool:
+    """Whether a comment states a result, as ``# vd[i] = ...`` does."""
+    notes = (line.partition("#")[2] for line in lines.splitlines())
+    return any("=" in note and "[" in note for note in notes)
+
+
 def _summary(comment: str, title: str) -> str:
     """The comment above a listing group when it is a name, else the section title."""
     text = comment.rstrip(".:")
@@ -342,7 +348,10 @@ def _summary(comment: str, title: str) -> str:
 
 
 def manual_entries(isa_root: Path, commit: str, mnemonics: list[str]) -> dict[str, dict[str, str]]:
-    """``mnemonic -> {summary, description, operation, title, url}`` from the manual."""
+    """``mnemonic -> {summary, description, operation, syntax, title, url}`` from the manual.
+
+    ``syntax`` is the assembly lines of a listing. Lines with no formula are no operation.
+    """
     source = isa_root / SOURCE_DIR
     files = sorted(source.glob("*.adoc"))
     titles = _anchor_titles(files)
@@ -377,6 +386,7 @@ def manual_entries(isa_root: Path, commit: str, mnemonics: list[str]) -> dict[st
                             "summary": " ".join(synopsis.split()),
                             "description": description,
                             "operation": operation,
+                            "syntax": "",
                         },
                     )
                 continue
@@ -385,7 +395,9 @@ def manual_entries(isa_root: Path, commit: str, mnemonics: list[str]) -> dict[st
                 text = _prose(_blocks(body), titles)
                 for name in prose:
                     entries.setdefault(
-                        name, where | {"summary": title, "description": text, "operation": ""}
+                        name,
+                        where
+                        | {"summary": title, "description": text, "operation": "", "syntax": ""},
                     )
                 continue
             if path.name != VECTOR_FILE:
@@ -412,7 +424,8 @@ def manual_entries(isa_root: Path, commit: str, mnemonics: list[str]) -> dict[st
                         | {
                             "summary": _summary(comment, title),
                             "description": description,
-                            "operation": operation,
+                            "operation": operation if _has_formula(operation) else "",
+                            "syntax": operation,
                         },
                     )
     if not listed or not entries:

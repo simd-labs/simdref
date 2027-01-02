@@ -20,6 +20,8 @@ import yaml
 
 from riscv_isa_manual import PROJECT_URL as ISA_PROJECT_URL
 from riscv_isa_manual import manual_entries, unemphasize
+from riscv_sail import PROJECT_URL as SAIL_PROJECT_URL
+from riscv_sail import sail_entries
 
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -28,6 +30,7 @@ DEFAULT_OUT_DIR = REPO_ROOT / "vendor" / "riscv"
 DEFAULT_UDB_COMMIT = "4e8e4b3e1cdafcf9746b208adb23eb54630b5d08"
 # Pinned like the unified-db; override with RISCV_ISA_MANUAL_COMMIT.
 DEFAULT_ISA_MANUAL_COMMIT = "c0f2aa27ec4935460e7ad7c15995aded7caf9410"
+DEFAULT_SAIL_COMMIT = "80e9be9c570787cd1bf60e77dedb26cadeb17387"
 RVV_PROJECT_URL = "https://github.com/riscv-non-isa/riscv-rvv-intrinsic-doc"
 RVV_SPEC_URL = f"{RVV_PROJECT_URL}/blob/main/doc/rvv-intrinsic-spec.adoc"
 UDB_PROJECT_URL = "https://github.com/riscv/riscv-unified-db"
@@ -456,12 +459,12 @@ def correct_vector_text(mnemonic: str, summary: str, description: str) -> tuple[
     return summary, description
 
 
-def apply_manual(parsed: dict[str, object], entry: dict[str, str]) -> None:
-    """Take from the ISA manual what the unified-db lacks, and the vector operations."""
+def apply_manual(parsed: dict[str, object], entry: dict[str, str], sail: dict) -> None:
+    """Take from the ISA manual and the Sail model what the unified-db lacks."""
     mnemonic = str(parsed["mnemonic"])
     vector = mnemonic.startswith("v")
     used: list[str] = []
-    if not parsed["summary"] and entry["summary"]:
+    if not parsed["summary"] and entry.get("summary"):
         parsed["summary"] = entry["summary"].rstrip(".") + "."
         used.append("summary")
     corrected = FIXED_TEXT.get(mnemonic) or _memory_text(mnemonic) or _arithmetic_text(mnemonic)
@@ -470,23 +473,49 @@ def apply_manual(parsed: dict[str, object], entry: dict[str, str]) -> None:
         parsed["summary"] = corrected[0] or parsed["summary"]
         parsed["description"] = corrected[1]
     # Section prose covers a family, so a unified-db text of the instruction stays.
-    if entry["description"] and not parsed["description"]:
+    if entry.get("description") and not parsed["description"]:
         parsed["description"] = entry["description"]
         used.append("description")
-    # The unified-db code of a vsetvl instruction is complete. Its vector loops are not.
-    if entry["operation"] and (
-        not parsed["operation"] or (vector and not mnemonic.startswith("vset"))
-    ):
-        parsed["operation"] = entry["operation"]
-        used.append("operation")
+    syntax = entry.get("syntax", "")
+    from_sail = ""
+    # The unified-db code of a vsetvl instruction is complete. Its vector loops
+    # ignore the mask, so a text of the manual or of Sail replaces them.
+    if not parsed["operation"] or (vector and not mnemonic.startswith("vset")):
+        # The code of an ``insn:`` section, then Sail, then a listing with a formula.
+        if entry.get("operation") and not syntax:
+            parsed["operation"] = entry["operation"]
+            used.append("operation")
+        elif sail:
+            # An encoding that contradicts the unified-db means a wrong clause.
+            for row in parsed["encoding"]:
+                if vector and sail["funct6"] and int(sail["funct6"], 2) != row[3] >> 26:
+                    raise SystemExit(f"{mnemonic}: Sail clause {sail['clause']} has another funct6")
+            parsed["operation"] = sail["operation"]
+            cut = " A match shows the arm of this instruction only." if sail["cut"] else ""
+            from_sail = (
+                f"Operation from the RISC-V Sail model, clause {sail['clause']} "
+                f"(BSD-2-Clause).{cut}\n{sail['url']}"
+            )
+        elif entry.get("operation"):
+            parsed["operation"] = entry["operation"]
+            used.append("operation")
+            syntax = ""
+        elif syntax:
+            parsed["operation"] = ""
+    if syntax:
+        parsed["syntax"] = syntax
+        used.append("syntax")
+    sources = []
     if used:
-        parts = " and ".join(used) if len(used) < 3 else "summary, description and operation"
-        title, url = entry["title"], entry["url"]
+        parts = " and ".join([", ".join(used[:-1]), used[-1]]) if len(used) > 1 else used[0]
         # CC BY 4.0 asks for the credit, the licence and a note of the change of format.
-        parsed["manual"] = (
-            f'{parts.capitalize()} from the RISC-V ISA manual, "{title}" (CC BY 4.0), '
-            f"as plain text.\n{url}"
+        sources.append(
+            f'{parts.capitalize()} from the RISC-V ISA manual, "{entry["title"]}" (CC BY 4.0), '
+            f"as plain text.\n{entry['url']}"
         )
+    if from_sail:
+        sources.append(from_sail)
+    parsed["source"] = "\n\n".join(sources)
 
 
 def parse_instruction_file(path: Path, source_url: str) -> dict[str, object]:
@@ -790,7 +819,8 @@ def synthesize_instruction_records(
                     "description": {
                         "Description": base["description"],
                         "Operation": base["operation"],
-                        "Source": base.get("manual", ""),
+                        "Syntax": base.get("syntax", ""),
+                        "Source": base.get("source", ""),
                     },
                     "metadata": metadata,
                     "policy": policy,
@@ -885,7 +915,7 @@ def collect_base_instructions(udb_root: Path) -> dict[str, dict[str, object]]:
     return instructions
 
 
-def add_manual(instructions: dict[str, dict[str, object]], isa_root: Path) -> None:
+def add_manual(instructions: dict[str, dict[str, object]], isa_root: Path, sail_root: Path) -> None:
     # A placeholder is not a text: the manual can give one, and the page shows none.
     for parsed in instructions.values():
         if str(parsed["summary"]).startswith("No synopsis"):
@@ -893,8 +923,9 @@ def add_manual(instructions: dict[str, dict[str, object]], isa_root: Path) -> No
         if parsed["description"] == "No description available.":
             parsed["description"] = ""
     manual = manual_entries(isa_root, git_rev(isa_root), list(instructions))
-    for mnemonic, entry in manual.items():
-        apply_manual(instructions[mnemonic], entry)
+    sail = sail_entries(sail_root, git_rev(sail_root), list(instructions))
+    for mnemonic in manual.keys() | sail.keys():
+        apply_manual(instructions[mnemonic], manual.get(mnemonic, {}), sail.get(mnemonic, {}))
 
 
 def main() -> None:
@@ -908,17 +939,23 @@ def main() -> None:
     parser.add_argument(
         "--isa-root", type=Path, help="existing riscv-isa-manual clone (default: fresh temp clone)"
     )
+    parser.add_argument(
+        "--sail-root", type=Path, help="existing sail-riscv clone (default: fresh temp clone)"
+    )
     parser.add_argument("--out-dir", type=Path, default=DEFAULT_OUT_DIR)
     args = parser.parse_args()
 
     # RISCV_UDB_COMMIT must be a full commit sha: HEAD is compared to it as a string.
     udb_commit = os.environ.get("RISCV_UDB_COMMIT") or DEFAULT_UDB_COMMIT
     isa_commit = os.environ.get("RISCV_ISA_MANUAL_COMMIT") or DEFAULT_ISA_MANUAL_COMMIT
+    sail_commit = os.environ.get("RISCV_SAIL_COMMIT") or DEFAULT_SAIL_COMMIT
     with tempfile.TemporaryDirectory(prefix="riscv-sources-") as tmp:
         udb_root = args.udb_root or Path(tmp) / "riscv-unified-db"
         rvv_root = args.rvv_root or Path(tmp) / "riscv-rvv-intrinsic-doc"
         isa_root = args.isa_root or Path(tmp) / "riscv-isa-manual"
+        sail_root = args.sail_root or Path(tmp) / "sail-riscv"
         ensure_git_repo(udb_root, UDB_PROJECT_URL, udb_commit)
+        ensure_git_repo(sail_root, SAIL_PROJECT_URL, sail_commit)
         ensure_git_repo(isa_root, ISA_PROJECT_URL, isa_commit)
         # Unpinned on purpose: base CI cloned the rvv-intrinsic-doc default branch.
         ensure_git_repo(rvv_root, RVV_PROJECT_URL)
@@ -926,7 +963,7 @@ def main() -> None:
         args.out_dir.mkdir(parents=True, exist_ok=True)
 
         base_instructions = collect_base_instructions(udb_root)
-        add_manual(base_instructions, isa_root)
+        add_manual(base_instructions, isa_root, sail_root)
         intrinsics, variant_requests = build_intrinsics_bundle(rvv_root, base_instructions)
         instructions = synthesize_instruction_records(base_instructions, variant_requests)
 

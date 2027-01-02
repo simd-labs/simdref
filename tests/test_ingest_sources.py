@@ -535,7 +535,7 @@ def test_vendor_script_without_roots_clones_into_a_temp_dir(tmp_path, monkeypatc
     monkeypatch.setattr(vendor, "build_intrinsics_bundle", lambda *_a: ([], {}))
     monkeypatch.setattr(sys, "argv", ["vendor_riscv_sources.py", "--out-dir", str(tmp_path)])
     vendor.main()
-    assert len(seen) == 3
+    assert len(seen) == 4
     for root, parent_existed in seen:
         assert parent_existed  # the temp dir existed during the run
         assert root.parent != Path("/tmp")  # no fixed shared path such as /tmp/riscv-unified-db
