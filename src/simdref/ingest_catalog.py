@@ -20,6 +20,7 @@ from simdref.catkey import (
     normalize_isa as _normalize_isa,
     parse_key,
 )
+from simdref.clang_docs import apply_clang_docs, parse_clang_header
 from simdref.cuda import (
     append_linked_ptx_docs,
     apply_cuda_docs,
@@ -32,9 +33,11 @@ from simdref.htmltext import squeeze, strip_html, tidy, unwrap_anchors
 from simdref.ingest_arm_forms import matching_forms
 from simdref.ingest_pdf import find_pdf_source_path, load_or_parse_pdf_source, merge_pdf_enrichment
 from simdref.ingest_sources import (
+    CLANG_HEADERS_BLOB_URL,
     fetch_arm_a64_data,
     SourceUnavailableError,
     fetch_arm_acle_data,
+    fetch_clang_headers,
     fetch_cuda_data,
     fetch_cuda_doc_data,
     fetch_intel_data,
@@ -1866,6 +1869,12 @@ def build_catalog(
             except Exception as exc:
                 emit(f"Skipped the Intel SDM: {exc}")
 
+    emit("Fetching Clang x86 headers")
+    clang_headers, clang_source = fetch_clang_headers()
+    clang_docs = [doc for name, text in clang_headers for doc in parse_clang_header(name, text)]
+    filled = apply_clang_docs(instructions, clang_docs, CLANG_HEADERS_BLOB_URL)
+    emit(f"Added Clang descriptions to {filled} x86 instructions")
+
     emit("Assembling final catalog")
     return Catalog(
         intrinsics=sorted(intrinsics, key=lambda item: item.name),
@@ -1883,6 +1892,7 @@ def build_catalog(
             ptx_source,
             cuda_source,
             cuda_doc_source,
+            clang_source,
         ],
         generated_at=now_iso(),
     )

@@ -20,6 +20,9 @@ from pathlib import Path
 
 import pytest
 
+from simdref.clang_docs import apply_clang_docs, parse_clang_header
+from simdref.models import InstructionRecord
+
 from simdref import ingest_sources as src
 from simdref.storage import derive_arm_arch
 
@@ -593,3 +596,37 @@ def test_vendor_script_rejects_explicit_root_at_the_wrong_commit(tmp_path, monke
         vendor.ensure_git_repo(root, "https://example.invalid/udb", pin)
     monkeypatch.setattr(vendor, "git_rev", lambda _repo: pin)
     vendor.ensure_git_repo(root, "https://example.invalid/udb", pin)
+
+
+_CLANG_HEADER = """\
+/// Atomically add \\a __B to memory.
+///
+/// This intrinsic corresponds to the \\c AADD instruction.
+///
+/// \\param __A
+///    A pointer.
+///
+/// \\code{.operation}
+/// MEM[__A] := MEM[__A] + __B
+/// \\endcode
+static __inline__ void __DEFAULT_FN_ATTRS _aadd_i32(int *__A, int __B) {
+}
+"""
+
+
+def test_clang_comment_fills_the_row_of_its_size():
+    rows = [
+        InstructionRecord(mnemonic="AADD", form=f"AADD (M{w}, R{w})", summary="") for w in (32, 64)
+    ]
+    docs = parse_clang_header("raointintrin.h", _CLANG_HEADER)
+    assert apply_clang_docs(rows, docs, "https://x/") == 1
+    assert (
+        rows[0]
+        .description["Intrinsic _aadd_i32"]
+        .endswith("Atomically add __B to memory.\n__A: A pointer.")
+    )
+    assert rows[0].description["Operation of _aadd_i32"] == "MEM[__A] := MEM[__A] + __B"
+    assert rows[0].pdf_refs[0]["url"] == "https://x/raointintrin.h#L1"
+    assert not rows[1].description
+    with pytest.raises(ValueError):
+        parse_clang_header("empty.h", "int x;")

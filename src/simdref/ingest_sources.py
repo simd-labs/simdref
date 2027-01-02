@@ -127,6 +127,29 @@ ARM_SAIL_SHA256 = {
 LOCAL_ARM_SAIL_FILES = [
     _REPO_ROOT / "vendor" / "arm" / "sail-arm" / name for name in ARM_SAIL_SHA256
 ]
+# Clang x86 headers (Apache-2.0 WITH LLVM-exception). A commit of main: the latest
+# release, 23.1.8, does not document 108 of the instructions rows that this one does.
+CLANG_COMMIT = "8795469e15a6b8180e3773ad6cf522ad535804c8"
+CLANG_HEADERS_URL = (
+    f"https://raw.githubusercontent.com/llvm/llvm-project/{CLANG_COMMIT}/clang/lib/Headers/"
+)
+CLANG_HEADERS_BLOB_URL = (
+    f"https://github.com/llvm/llvm-project/blob/{CLANG_COMMIT}/clang/lib/Headers/"
+)
+CLANG_HEADERS_SHA256 = {
+    "ammintrin.h": "4d5751058e2630a390ce53cbc8d360d794ca71acbf49eb85f177313c884dc2a6",
+    "amxavx512intrin.h": "6d01be703bfb59e2b7fecdd85ba04d75c8a748a470fa931fa66ab86a4f38d4d5",
+    "amxfp8intrin.h": "7d4f7e3fd5bcf9f131fca2ef14935f894bdc9fa25dc042608f1cb1c3e3e03c46",
+    "avx10v1aux_512intrin.h": "1129a81695292345122d328d620aa83335afd30021dd507bfcb99e009e20d6e7",
+    "avx10v1auxintrin.h": "a596180cb0b10f2e47c2f4ad31dee6a9b9f495e6156447c94f2743d9e12045da",
+    "clzerointrin.h": "3ae5138554f982a100b937124ec5bb914620e1a4dfd9e57fc89689428d5bb100",
+    "lwpintrin.h": "485b84552e9163bd7362e6353d5b2a5a3bce9c45d385d0c3224ad1ec543e790c",
+    "mwaitxintrin.h": "e7dc6d77422aa1fcd6f26126dd98f6a88b2ff506ed75fd1538cc4b2aaf33ef8d",
+    "raointintrin.h": "fcc60ade967bf5152675de42f9f48fe5b17b40ff432ab993159119ba2038c5e5",
+    "rdpruintrin.h": "6d0b9af132bfbbc72f6a3821b9eedbbb7457fc43cd94ad73c08d1de72ed8b7f3",
+    "usermsrintrin.h": "03c169539a584284e2eabb5230f98bdf7e85772a41f7d6e93fef11485499da32",
+}
+CLANG_HEADERS_CACHE = _REPO_ROOT / "vendor" / "clang"
 LOCAL_RISCV_UNIFIED_DB_JSONS = [
     _REPO_ROOT / "vendor" / "riscv" / "unified_db_bundle.json",
     _REPO_ROOT / "vendor" / "riscv" / "unified_db_instructions.json",
@@ -968,6 +991,27 @@ def fetch_cuda_doc_data(names) -> tuple[str, SourceVersion]:
         version="sha256:" + _sha256_bytes(text),
         fetched_at=now_iso(),
         url="https://docs.nvidia.com/cuda/",
+    )
+
+
+def fetch_clang_headers() -> tuple[list[tuple[str, str]], SourceVersion]:
+    """The pinned Clang headers by file name, from ``vendor/clang/`` or GitHub."""
+    headers: list[tuple[str, str]] = []
+    for name, digest in CLANG_HEADERS_SHA256.items():
+        path = CLANG_HEADERS_CACHE / name
+        text = path.read_text(encoding="utf-8") if path.exists() else ""
+        if _sha256_bytes(text) != digest:
+            text = _fetch_text(CLANG_HEADERS_URL + name)
+            if _sha256_bytes(text) != digest:
+                raise SourceUnavailableError(f"{name} fails the pinned sha256 check.")
+            CLANG_HEADERS_CACHE.mkdir(parents=True, exist_ok=True)
+            path.write_text(text, encoding="utf-8")
+        headers.append((name, text))
+    return headers, SourceVersion(
+        source="clang-headers",
+        version=f"commit:{CLANG_COMMIT}",
+        fetched_at=now_iso(),
+        url=CLANG_HEADERS_URL,
     )
 
 
