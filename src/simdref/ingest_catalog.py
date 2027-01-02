@@ -696,9 +696,9 @@ def _arm_live_notes(item: dict[str, Any]) -> tuple[list[str], dict[str, str]]:
     if required:
         intro = _arm_html_to_text(str(required.get("intro") or ""))
         features = str(required.get("features") or "").strip()
-        body = "\n".join(
-            part for part in [intro, f"Features: {features}" if features else ""] if part
-        )
+        link = str(required.get("intro") or "").partition('href="')[2].partition('"')[0]
+        lines = [intro, f"URL: {link}" if link else "", f"Features: {features}" if features else ""]
+        body = "\n".join(line for line in lines if line)
         if body:
             sections[str(required.get("title") or "Required streaming features")] = body
             notes.append("Requires streaming features")
@@ -762,7 +762,10 @@ def parse_arm_intrinsics_json_bundle(payload: dict[str, Any]) -> list[IntrinsicR
                 if rendered:
                     entries.append(rendered)
             if preamble and entries:
-                docs[preamble] = "\n\n".join(entries)
+                # svdup_n_bf16_x has two groups with one "or, alternatively" preamble.
+                docs[preamble] = "\n\n".join(
+                    [*([docs[preamble]] if preamble in docs else []), *entries]
+                )
         docs.update(
             _arm_live_operation_sections(str(item.get("Operation") or "").strip(), operations)
         )

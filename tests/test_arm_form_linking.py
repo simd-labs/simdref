@@ -5,6 +5,8 @@ The rows are keys of the AARCHMRS catalog, the references are ACLE text.
 
 from __future__ import annotations
 
+import json
+
 import pytest
 
 from simdref.ingest_catalog import link_records, parse_arm_intrinsics_json_bundle
@@ -117,3 +119,19 @@ def test_pseudocode_of_the_source_is_no_instruction():
 
     assert record.instructions == []
     assert record.instruction_refs == []
+
+
+def test_groups_and_links_of_the_source_stay():
+    def group(operands):
+        return {"preamble": "or:", "list": [{"base_instruction": "DUP", "operands": operands}]}
+
+    item = {
+        "name": "svdup_n_bf16_x",
+        "return_type": {"value": "svbfloat16_t"},
+        "SIMD_ISA": ["SVE"],
+        "instructions": [group("Zresult.H,#imm"), group("Zresult.H,Wop")],
+        "required_streaming_features": {"intro": 'See <a href="https://x.test/d/">features</a>.'},
+    }
+    (record,) = parse_arm_intrinsics_json_bundle({"intrinsics_json": json.dumps([item])})
+    assert record.doc_sections["or:"] == "DUP Zresult.H,#imm\n\nDUP Zresult.H,Wop"
+    assert "URL: https://x.test/d/" in record.doc_sections["Required streaming features"]
