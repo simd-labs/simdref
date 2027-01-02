@@ -7,6 +7,7 @@ plain ``man <name>`` works.
 
 from __future__ import annotations
 
+import json
 import hashlib
 from collections.abc import Callable
 from pathlib import Path
@@ -115,7 +116,13 @@ def instruction_page(record: InstructionRecord) -> str:
         name += f" \\- {_roff_escape(record.summary)}"
     parts.append(_section("NAME", name))
     parts.append(_section("SYNOPSIS", _roff_escape(record.title)))
-    parts.extend(_text_sections({"Description": record.summary, **record.description}))
+    sections = {"Description": record.summary, **record.description}
+    qualifiers = record.metadata.get("qualifiers")
+    if qualifiers and "Syntax" in sections:
+        # The flat PTX Syntax holds the template lines only.
+        sets = [f".{k} = {{ {', '.join(v)} }};" for k, v in json.loads(qualifiers).items()]
+        sections["Syntax"] = "\n".join([sections["Syntax"], *sets])
+    parts.extend(_text_sections(sections))
     parts.append(
         _section(
             "ARCHITECTURE", _roff_escape(display_architecture(record.architecture or "Unknown"))
