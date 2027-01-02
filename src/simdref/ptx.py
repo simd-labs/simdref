@@ -421,7 +421,8 @@ _PROSE_BLOCKS = (
     ("close", ("li",), "\n"),
     ("close", ("tr",), "\n"),
     ("close", ("dd",), "\n"),
-    ("close", ("dt",), "\n"),
+    # A term and its definition stay on one line.
+    ("close", ("dt",), ": "),
     ("br", (), "\n"),
 )
 
@@ -741,8 +742,8 @@ def _section_rows(body: str, section_id: str) -> list[dict[str, Any]]:
                 "doc_sources": [
                     {
                         "source": "ptx-isa",
+                        # No "page" key: each manual section stays its own titled entry.
                         "url": url,
-                        "page": PTX_ISA_DOC_URL,
                         "title": title,
                         "heading": "",
                         "shared": False,
@@ -758,22 +759,31 @@ def _merge_key_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """One row per catalog key: catkey.build_key(mnemonic, form) is the
     row identity, as for every ISA. Template lines that share a key
     (`add.type1` and `add{.sat}.type2`) merge: Syntax lists every line,
-    qualifier sets and version facts are unioned in document order. The
+    qualifier sets and version facts are unioned in document order. A row
+    of several manual sections keeps the text of each under its title. The
     `urls` list names the section of each Syntax line, so a concrete
     spelling can still reach the section that documents it.
     """
     merged: dict[str, dict[str, Any]] = {}
     order: list[str] = []
+    texts: dict[str, dict[str, tuple[str, dict[str, str]]]] = {}
     for row in rows:
         key = _build_key(str(row.get("mnemonic", "")), str(row.get("form", "")))
         if not key:
             continue
+        section = (row.get("doc_sources") or [{}])[0]
+        _title, parts = texts.setdefault(key, {}).setdefault(
+            str(row.get("url") or ""), (str(section.get("title") or ""), {})
+        )
+        for heading, text in (row.get("description") or {}).items():
+            prior = parts.get(heading, "")
+            if text not in prior:
+                parts[heading] = f"{prior}\n{text}" if prior else text
         entry = merged.get(key)
         if entry is None:
             entry = dict(row)
             entry["syntax"] = [row["syntax"]] if row.get("syntax") else []
             entry["urls"] = [str(row.get("url") or "")] if row.get("syntax") else []
-            entry["description"] = dict(row.get("description") or {})
             entry["doc_sources"] = list(row.get("doc_sources") or [])
             categories = str(row.get("category", ""))
             entry["category"] = [categories] if categories else []
@@ -796,14 +806,6 @@ def _merge_key_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 entry["brief_lead"] = False
             else:
                 entry["brief"] = f"{prior_brief}\n{brief}" if prior_brief else brief
-        for heading, text in (row.get("description") or {}).items():
-            if heading == "Syntax":
-                continue  # synced from the merged syntax lines below
-            prior = entry["description"].get(heading)
-            if prior is None:
-                entry["description"][heading] = text
-            elif text and text not in prior:
-                entry["description"][heading] = f"{prior}\n{text}"
         for name, tokens in (row.get("qualifiers") or {}).items():
             known = entry["qualifiers"].setdefault(name, [])
             for token in tokens:
@@ -820,6 +822,15 @@ def _merge_key_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
         entry = merged[key]
         entry["syntax"] = "\n".join(entry["syntax"])
         entry["category"] = ", ".join(entry["category"])
+        sections = list(texts[key].values())
+        entry["description"] = {
+            heading: "\n".join(
+                f"[{title}]\n{parts[heading]}" if len(sections) > 1 else parts[heading]
+                for title, parts in sections
+                if heading in parts
+            )
+            for heading in dict.fromkeys(name for _title, parts in sections for name in parts)
+        }
         if entry["syntax"]:
             entry["description"]["Syntax"] = entry["syntax"]
         out.append(entry)
@@ -859,13 +870,21 @@ def _claim(line: str, mnemonic: str) -> int:
     return max(1 + len(name) if f"{mnemonic}.".startswith(f"{name}.") else 0 for name in names)
 
 
+def _several_sections(description: dict[str, str]) -> bool:
+    """True when the flat text starts with a section title."""
+    return str(description.get("Description") or "").startswith("[")
+
+
 def stated_facts(mnemonic: str, description: dict[str, str], *, own: bool = False) -> list[str]:
     """One sentence of each notes section, verbatim: the closest to the row.
 
     The notes are free prose about many forms, so a number without its
     sentence can be wrong for the row. With ``own``, a sentence about other
-    forms gives no fact.
+    forms gives no fact. A row of several manual sections gives none: no
+    sentence of one section is true for the others.
     """
+    if _several_sections(description):
+        return []
     facts: list[str] = []
     for heading in ("PTX ISA Notes", "Target ISA Notes"):
         lines = str(description.get(heading) or "").splitlines()
@@ -900,13 +919,19 @@ def _generate_summary(row: dict[str, Any]) -> str:
     description = row.get("description") or {}
     facts = stated_facts(str(row.get("mnemonic", "")), description)
     stated = " ".join(facts)
-    if set(row.get("ptx_isa") or []) - set(_ptx_versions(stated)) or set(row.get("sm") or []) - set(
-        _sm_floors(stated)
-    ):
+    if _several_sections(description):
+        if row.get("ptx_isa") or row.get("sm"):
+            facts = ["The notes give the PTX ISA version and target of each form."]
+    elif set(row.get("ptx_isa") or []) - set(_ptx_versions(stated)) or set(
+        row.get("sm") or []
+    ) - set(_sm_floors(stated)):
         facts.append("Some forms differ: see the notes.")
     lead = _first_sentence(str(row.get("brief") or ""))
     if not lead:
-        lead = _first_sentence(str(description.get("Description") or ""))
+        text = str(description.get("Description") or "")
+        if _several_sections(description):
+            text = text.partition("\n")[2]
+        lead = _first_sentence(text)
     if not lead:
         mnemonic = str(row.get("mnemonic", ""))
         category = str(row.get("category", ""))

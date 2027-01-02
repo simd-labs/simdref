@@ -538,12 +538,13 @@ def test_merged_rows_name_the_section_of_each_syntax_line(match_records):
 
 def test_merged_rows_carry_every_sections_description(match_records):
     # Rows of one section share its text; a key merged across sections
-    # concatenates the texts in page order. The title briefs merge the
+    # keeps each text under its section title. The title briefs merge the
     # same way and lead the summary.
     add = next(r for r in match_records if r.mnemonic == "add" and r.form == "d, a, b")
     assert "add" not in add.description
     assert add.description["Description"] == (
-        "Performs integer addition.\nPerforms floating-point addition with rounding."
+        "[Integer Arithmetic Instructions: add]\nPerforms integer addition.\n"
+        "[Floating Point Instructions: add]\nPerforms floating-point addition with rounding."
     )
     assert add.summary == "Add integer values."
     assert len(add.description["Syntax"].split("\n")) == 4
@@ -654,3 +655,41 @@ def test_a_heading_keeps_the_colons_of_the_instruction_name():
     source = row["doc_sources"][0]
     assert source["title"] == "Matrix Instructions: mma.sp, mma.sp::ordered_metadata"
     assert source["heading"] == ""
+
+
+def _manual_section(slug: str, group: str, syntax: str, version: str) -> str:
+    return (
+        f'<section id="{slug}"><h3>{group}: grok</h3>'
+        '<p class="rubric">Syntax</p>'
+        f'<div class="highlight-text notranslate"><div class="highlight"><pre>{syntax}'
+        "</pre></div></div>"
+        '<p class="rubric">Description</p><p>Grok two values.</p>'
+        "<dl><dt><code>.rn</code></dt><dd><p>round to nearest</p></dd></dl>"
+        '<p class="rubric">PTX ISA Notes</p>'
+        f"<p>Introduced in PTX ISA version {version}.</p></section>"
+    )
+
+
+def test_row_of_several_manual_sections_keeps_each_under_its_title():
+    page = _manual_section(
+        "int-grok", "Integer Instructions", "grok.t d, a;\ngrok{.sat}.t d, a;\n.t={.s32};", "1.0"
+    ) + _manual_section(
+        "half-grok", "Half Instructions", "grok.t d, a;\ngrok{.x}.t d, a;\n.t={.f16};", "4.2"
+    )
+    [record] = parse_ptx_instructions_payload(page)
+    assert record.description["Description"] == (
+        "[Integer Instructions: grok]\nGrok two values.\n.rn: round to nearest\n"
+        "[Half Instructions: grok]\nGrok two values.\n.rn: round to nearest"
+    )
+    assert record.summary == (
+        "Grok two values. The notes give the PTX ISA version and target of each form."
+    )
+    assert stated_floors(record) == ("", "")
+    [first, second] = record.doc_sources
+    assert [first["title"], second["title"]] == [
+        "Integer Instructions: grok",
+        "Half Instructions: grok",
+    ]
+    for entry in (first, second):
+        headings = [section["heading"] for section in entry["sections"]]
+        assert headings == ["Syntax", "Description", "PTX ISA Notes"]
