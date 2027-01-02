@@ -305,7 +305,8 @@ def apply_cuda_docs(
             # The web renders the original TeX later; keep it verbatim.
             if readable != accuracy:
                 row.metadata["doc_math"] = accuracy
-        row.doc_sections = sections
+        # Each output shows these strings as they are.
+        row.doc_sections = {name: tex_to_text(text) for name, text in sections.items()}
         row.metadata["doc_source"] = source
         if via:
             row.metadata["doc_via"] = via

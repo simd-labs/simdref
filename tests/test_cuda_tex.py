@@ -90,3 +90,11 @@ def test_join_converts_accuracy_and_keeps_the_original_tex() -> None:
     assert row.description == "Compute 1/x in round-up mode."
     assert row.doc_sections["Accuracy"] == READABLE
     assert row.metadata["doc_math"] == RAW
+
+
+def test_math_in_a_paragraph_reads_as_text() -> None:
+    from simdref.docblocks import blocks_of, build_tree
+
+    html = '<p>Returns <span class="math">\\( \\frac{1}{x} \\)</span>.</p>'
+    [block] = blocks_of(build_tree(html))
+    assert block["text"] == "Returns 1/x."

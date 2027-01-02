@@ -194,7 +194,7 @@ def _note_block(node) -> dict:
             continue
         else:
             body.kids.append(kid)
-    return _with_runs({"kind": "note", "note": kind, "text": _clean(node_text(body))}, body)
+    return _with_runs({"kind": "note", "note": kind, "text": _readable_text(body)}, body)
 
 
 def _with_runs(block: dict, node) -> dict:
@@ -236,7 +236,7 @@ def _list_block(node) -> dict:
         split = _item_split(kid)
         own, rest = _Node(kid.tag, kid.attrs), _Node(kid.tag, kid.attrs)
         own.kids, rest.kids = kid.kids[:split], kid.kids[split:]
-        text = _clean(node_text(own))
+        text = _readable_text(own)
         nested = blocks_of(rest)
         if not text and not nested:
             continue
@@ -265,10 +265,10 @@ def _has_math(node) -> bool:
     return False
 
 
-def _cell_text(cell) -> str:
-    """Text of one table cell: math reads as unicode, as inline runs do."""
-    text = _clean(node_text(cell))
-    return _clean(tex_to_text(text)) if _has_math(cell) else text
+def _readable_text(node) -> str:
+    """Plain text of one element: math reads as unicode, as inline runs do."""
+    text = _clean(node_text(node))
+    return _clean(tex_to_text(text)) if _has_math(node) else text
 
 
 def _table_block(node) -> dict:
@@ -284,13 +284,13 @@ def _table_block(node) -> dict:
             for row in kid.kids:
                 if isinstance(row, str) or row.tag != "tr":
                     continue
-                cells = [_cell_text(cell) for cell in row.kids if not isinstance(cell, str)]
+                cells = [_readable_text(cell) for cell in row.kids if not isinstance(cell, str)]
                 if any(cell.tag == "th" for cell in row.kids if not isinstance(cell, str)):
                     header.append(cells)
                 else:
                     rows.append(cells)
         elif kid.tag == "tr":
-            cells = [_cell_text(cell) for cell in kid.kids if not isinstance(cell, str)]
+            cells = [_readable_text(cell) for cell in kid.kids if not isinstance(cell, str)]
             rows.append(cells)
     return {"kind": "table", "caption": caption, "header": header, "rows": rows}
 
@@ -310,7 +310,7 @@ def _deflist_items(node) -> list[dict]:
                 for sub in nested:
                     items.extend(_deflist_items(sub))
             else:
-                items.append(_with_runs({"name": term, "text": _clean(node_text(kid))}, kid))
+                items.append(_with_runs({"name": term, "text": _readable_text(kid)}, kid))
             term = None
     return [item for item in items if item["name"] or item["text"]]
 
@@ -439,7 +439,7 @@ def block_of(node, default_lang: str = "text") -> list[dict]:
     if _is_admonition(node):
         return [_note_block(node)]
     if node.tag == "p":
-        return [_with_runs({"kind": "paragraph", "text": _clean(node_text(node))}, node)]
+        return [_with_runs({"kind": "paragraph", "text": _readable_text(node)}, node)]
     if node.tag in ("ul", "ol"):
         return [_list_block(node)]
     if node.tag == "dl":
