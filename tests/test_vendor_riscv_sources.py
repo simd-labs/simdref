@@ -243,3 +243,12 @@ def test_pseudoinstruction_intrinsic_links_the_base_instruction(intrinsic, expec
 )
 def test_mask_suffix_is_the_end_of_the_name(infer, intrinsic, expected):
     assert infer(intrinsic) == expected
+
+
+def test_all_of_extensions_are_all_listed(tmp_path):
+    path = tmp_path / "fleq.h.yaml"
+    path.write_text(
+        "name: fleq.h\nlong_name: Quiet compare\n"
+        "definedBy:\n  extension:\n    allOf:\n      - name: Zfa\n      - name: Zfh\n"
+    )
+    assert vendor.parse_instruction_file(path, YAML)["isa"] == ["Zfa", "Zfh"]

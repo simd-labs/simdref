@@ -422,7 +422,10 @@ def parse_instruction_file(path: Path, source_url: str) -> dict[str, object]:
     encoding = _encoding_rows(data.get("encoding"))
     long_name = _text(data.get("long_name"))
     extension = normalize_extension(_first_name(data.get("definedBy")) or path.parent.name)
-    isa = [extension]
+    # ``allOf`` needs each extension; any other rule keeps the first name.
+    rule = (data.get("definedBy") or {}).get("extension") or {}
+    required = [normalize_extension(c["name"]) for c in rule.get("allOf", []) if "name" in c]
+    isa = required or [extension]
     summary, description = correct_vector_text(
         mnemonic, sentence(long_name or description or f"{mnemonic} instruction."), description
     )
