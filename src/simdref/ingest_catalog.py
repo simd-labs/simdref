@@ -353,6 +353,55 @@ def _take_sdm_titles(merged: list[tuple[InstructionRecord, PdfDescriptionPayload
             record.summary = f"{prefix}{payload.title.rstrip('.')}."
 
 
+def _explicit_operands(record: InstructionRecord) -> list[dict[str, str]]:
+    return [
+        op
+        for op in record.operand_details
+        if op.get("type") in ("reg", "mem", "imm") and op.get("suppressed") != "1"
+    ]
+
+
+def _mark_apx_forms(instructions: list[InstructionRecord]) -> None:
+    """The SDM entry of an APX row is the one of the legacy instruction.
+
+    Drop the sections that are wrong for the APX form and say so on the page.
+    """
+    legacy: dict[str, list[list[str]]] = {}
+    for record in instructions:
+        ops = _explicit_operands(record)
+        if record.architecture == "x86" and "APX" not in str(record.isa) and ops:
+            if ops[0].get("w") == "1":
+                legacy.setdefault(record.mnemonic, []).append([op["type"] for op in ops])
+    for record in instructions:
+        if record.architecture != "x86" or "APX" not in str(record.isa) or not record.description:
+            continue
+        notes = [
+            "This is an APX form. The sections below are the Intel SDM entry of the legacy "
+            "instruction. Its opcode tables are left out."
+        ]
+        dropped = {"Opcode & Modes", "Operand Encoding"}
+        if "_NF" in record.form.partition(" ")[0]:
+            notes.append("This no-flags (NF) form does not write the status flags.")
+            dropped.add("Flags Affected")
+        ops = _explicit_operands(record)
+        # A new data destination: one operand more than a legacy form, and only
+        # the first one is written.
+        if (
+            ops
+            and ops[0].get("w") == "1"
+            and not ops[0].get("r")
+            and not any(op.get("w") for op in ops[1:])
+            and [op["type"] for op in ops[1:]] in legacy.get(record.mnemonic, [])
+        ):
+            notes.append(
+                "The first operand is a new destination. The instruction writes the result "
+                "there and does not write the source operands."
+            )
+        record.description = {"APX Form": "\n".join(notes)} | {
+            name: text for name, text in record.description.items() if name not in dropped
+        }
+
+
 def unwrap_intel_payload(text: str) -> str:
     """Strip the JS wrapper of a fetched Intel payload; raw XML or JSON comes back."""
     stripped = text.strip()
@@ -1890,6 +1939,7 @@ def build_catalog(
                 emit(f"Preparing Intel SDM descriptions from {sdm_path}")
                 result = load_or_parse_pdf_source("intel-sdm", sdm_path, status=status)
                 _take_sdm_titles(merge_pdf_enrichment(instructions, "intel-sdm", result))
+                _mark_apx_forms(instructions)
                 emit("Merged Intel SDM descriptions into instruction records")
             except Exception as exc:
                 emit(f"Skipped the Intel SDM: {exc}")

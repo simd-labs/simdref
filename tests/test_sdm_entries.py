@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import pytest
 
-from simdref.ingest_catalog import _take_sdm_titles
+from simdref.ingest_catalog import _mark_apx_forms, _take_sdm_titles
 from simdref.ingest_pdf import merge_pdf_enrichment
 from simdref.models import InstructionRecord
 from simdref.pdfparse import intel
@@ -253,3 +253,28 @@ def test_summary_takes_the_manual_title_where_uops_info_has_none_or_a_wrong_one(
         "Old.",
         "Old.",
     ]
+
+
+def test_apx_rows_say_so_and_drop_what_the_form_does_not_do():
+    def row(form, isa, *operands):
+        details = [{"type": "reg", access: "1"} for access in operands]
+        return InstructionRecord(
+            mnemonic="ADD",
+            form=form,
+            summary="",
+            isa=[isa],
+            operand_details=details,
+            description={"Opcode & Modes": "x", "Description": "d", "Flags Affected": "f"},
+        )
+
+    legacy = row("ADD (R32, R32)", "BASE", "r", "r")
+    legacy.operand_details[0]["w"] = "1"
+    ndd = row("ADD_NF (R32, R32, R32)", "APX_F", "w", "r", "r")
+    promoted = row("ADD_EVEX (R32, R32)", "APX_F", "r", "r")
+    _mark_apx_forms([legacy, ndd, promoted])
+    assert list(legacy.description) == ["Opcode & Modes", "Description", "Flags Affected"]
+    assert list(ndd.description) == ["APX Form", "Description"]
+    assert "does not write the status flags" in ndd.description["APX Form"]
+    assert "new destination" in ndd.description["APX Form"]
+    assert list(promoted.description) == ["APX Form", "Description", "Flags Affected"]
+    assert "new destination" not in promoted.description["APX Form"]
