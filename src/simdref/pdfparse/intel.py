@@ -532,7 +532,10 @@ _NOISE_EXEMPT_HEADINGS: frozenset[str] = _ALL_HEADING_NAMES - {s.lower() for s i
 
 # Minimal safety-net for junk lines that appear outside table bounding boxes.
 def _is_junk_line(text: str) -> bool:
-    """Footnote references ('1. See note ...') and the trailing 'NOTES:' line."""
+    """Footnote references ('1. See note ...'), the trailing 'NOTES:' line and the
+    dash of a table legend."""
+    if text == "\u2212":
+        return True
     if text.startswith("NOTES:"):
         return not text[6:].strip()
     cut = 0
@@ -544,6 +547,37 @@ def _is_junk_line(text: str) -> bool:
         and text[cut + 1 : cut + 2].isspace()
         and text[cut + 1 :].lstrip().startswith("See note ")
     )
+
+
+def _prose_lines(lines: list[tuple[float, str]], large_lines: set[str]) -> list[tuple[float, str]]:
+    """Drop table rows: lines with two wide gaps or at an indent of no prose."""
+    min_x0 = min(x0 for x0, _ in lines)
+    out: list[tuple[float, str]] = []
+    note_x0 = None
+    for x0, text in lines:
+        if text.count("  ") >= 2:
+            continue
+        indent = round(x0 - min_x0)
+        # The wrapped lines of a note hang to the right of its number or letter.
+        wraps = note_x0 is not None and 0 < x0 - note_x0 <= 12
+        if not (
+            wraps
+            or indent in _PROSE_INDENTS
+            or (indent == _FORMULA_INDENT and text in large_lines)
+            # Pseudocode inside prose, and a note at the indent of a table.
+            or (text.startswith("Note:") and text.endswith("."))
+            or text in ("THEN", "ELSE")
+            or text.endswith("FI;")
+            # A list under an exception reason.
+            or (text.startswith("\u2022") and indent <= 110)
+        ):
+            continue
+        if not wraps:
+            lettered = text[:1].islower() and text[1:3] == ". "
+            item = lettered or text.startswith("\u2022") or _is_numbered_item(text)
+            note_x0 = x0 if item else None
+        out.append((x0, text.replace("  ", " ")))
+    return out
 
 
 def _is_numbered_item(line: str) -> bool:
@@ -1010,16 +1044,7 @@ def parse_intel_sdm(
                     out_lines.append("    " * level + text)
                 cleaned = "\n".join(out_lines).strip()
             else:
-                min_x0 = min(x0 for x0, _ in filtered)
-                prose_lines = [
-                    (x0, text.replace("  ", " "))
-                    for x0, text in filtered
-                    if text.count("  ") < 2
-                    and (
-                        (indent := round(x0 - min_x0)) in _PROSE_INDENTS
-                        or (indent == _FORMULA_INDENT and text in large_lines)
-                    )
-                ]
+                prose_lines = _prose_lines(filtered, large_lines)
                 # Join PDF-wrapped lines into paragraphs.  A new paragraph
                 # starts when the previous line ends with sentence-terminal
                 # punctuation.  Bullet/numbered list items also start new

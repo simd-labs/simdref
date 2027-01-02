@@ -139,3 +139,29 @@ def test_repeated_heading_keeps_last_prose_block():
     )
     description_texts = [text for _x0, text in sections["Description"]]
     assert description_texts == [block_a.strip(), block_b.strip()]
+
+
+def test_prose_keeps_lists_of_exception_reasons_and_wrapped_notes():
+    lines = [
+        (46.0, "#GP(selector)  If either of the following apply:"),
+        (155.0, "\u2022 A selector is outside its table limits."),
+        (47.0, "1. SRC1 denotes the destination oper-"),
+        (57.0, "and."),
+        (46.0, "IF CPUID SEP bit is set"),
+        (78.0, "THEN"),
+        (96.0, "SYSENTER_Supported; FI;"),
+        (49.0, "Note: EVEX.vvvv is reserved."),
+        (52.0, "NaN  QNaN(SRC)  Ignore interv"),
+        (114.0, "ELSE -1.0"),
+    ]
+    assert [text for _, text in intel._prose_lines(lines, set())] == [
+        "#GP(selector) If either of the following apply:",
+        "\u2022 A selector is outside its table limits.",
+        "1. SRC1 denotes the destination oper-",
+        "and.",
+        "IF CPUID SEP bit is set",
+        "THEN",
+        "SYSENTER_Supported; FI;",
+        "Note: EVEX.vvvv is reserved.",
+    ]
+    assert intel._is_junk_line("\u2212")
