@@ -19,7 +19,7 @@ from pathlib import Path
 import yaml
 
 from riscv_isa_manual import PROJECT_URL as ISA_PROJECT_URL
-from riscv_isa_manual import manual_entries
+from riscv_isa_manual import manual_entries, unemphasize
 
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -496,7 +496,9 @@ def parse_instruction_file(path: Path, source_url: str) -> dict[str, object]:
     mnemonic = _text(data.get("name")).casefold()
     if not mnemonic:
         return {}
-    description = _text(data.get("description"))
+    text = _text(data.get("description"))
+    # The AsciiDoc emphasis marks of the unified-db do not belong on a page.
+    description = "\n".join(unemphasize(line) for line in text.split("\n"))
     operation = _text(data.get("operation()"))
     # The byte-identity lookup keys rows on the encoding (spec K3): the
     # [base, bits, mask, match] rows are computed here, at vendor time.

@@ -295,6 +295,13 @@ def test_manual_gives_each_vector_page_its_own_line(tmp_path, monkeypatch):
     assert rows["vandn.vv"]["operation"].startswith("function clause execute")
 
 
+def test_unified_db_emphasis_marks_are_removed(tmp_path):
+    row = _row(
+        tmp_path, "cbo.clean", "Clean", "Cleans the __address__ in _xs1_, not xs1_x, nor ***."
+    )
+    assert row["description"] == "Cleans the address in xs1, not xs1_x, nor ***."
+
+
 def test_intrinsic_page_names_its_instruction_policy_and_rounding(tmp_path):
     folder = tmp_path / "auto-generated"
     (folder / "intrinsic_funcs").mkdir(parents=True)

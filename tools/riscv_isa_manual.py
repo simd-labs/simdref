@@ -117,18 +117,21 @@ def _inline(text: str, titles: dict[str, str]) -> str:
     return _scripts(html.unescape(text.replace("`", ""))).strip()
 
 
-def _unemphasize(text: str) -> str:
+def unemphasize(text: str) -> str:
     """Drop ``_x_`` and ``*x*`` marks around a word; ``vs2_x`` keeps its underscore."""
     words = text.split(" ")
     for i, word in enumerate(words):
         for mark in ("_", "*"):
-            head = word.find(mark)
-            tail = word.rfind(mark)
-            if (
-                0 <= head < tail
-                and (head == 0 or not word[head - 1].isalnum())
-                and (tail == len(word) - 1 or not word[tail + 1].isalnum())
-            ):
+            # Twice for ``__x__``. A list marker such as ``***`` has no word inside.
+            while True:
+                head, tail = word.find(mark), word.rfind(mark)
+                if not (
+                    0 <= head < tail
+                    and any(c.isalnum() for c in word[head + 1 : tail])
+                    and (head == 0 or not word[head - 1].isalnum())
+                    and (tail == len(word) - 1 or not word[tail + 1].isalnum())
+                ):
+                    break
                 word = word[:head] + word[head + 1 : tail] + word[tail + 1 :]
         words[i] = word
     return " ".join(words)
@@ -218,7 +221,7 @@ def _prose(blocks: list[tuple[str, list[str]]], titles: dict[str, str]) -> str:
     ]
     for i, (kind, lines) in enumerate(blocks):
         if kind == "text":
-            text = _unemphasize(_inline(" ".join(lines), titles))
+            text = unemphasize(_inline(" ".join(lines), titles))
             if text.startswith((". ", ".. ", "** ")):
                 text = "* " + text.split(" ", 1)[1]
             if not text:
@@ -232,7 +235,7 @@ def _prose(blocks: list[tuple[str, list[str]]], titles: dict[str, str]) -> str:
                 paragraphs.append(text)
         elif kind == "table":
             rows = [
-                _unemphasize(_inline(line.strip().lstrip("|").replace(" |", " | "), titles))
+                unemphasize(_inline(line.strip().lstrip("|").replace(" |", " | "), titles))
                 for line in lines
                 if line.strip()
             ]
