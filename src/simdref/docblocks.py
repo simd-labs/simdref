@@ -205,27 +205,39 @@ def _with_runs(block: dict, node) -> dict:
     return block
 
 
-def _own_kids(node) -> list:
-    """Kids of a list item minus its nested lists (manager decision 1)."""
-    return [k for k in node.kids if isinstance(k, str) or k.tag not in ("ul", "ol")]
+def _item_split(node) -> int:
+    """Index of the first kid of a list item that is not its lead text.
+
+    The lead is the inline text with at most one paragraph. All that follows
+    becomes blocks, so the page order holds (manager decision 1).
+    """
+    paragraphs = 0
+    for index, kid in enumerate(node.kids):
+        if isinstance(kid, str):
+            continue
+        paragraphs += kid.tag == "p"
+        if paragraphs > 1 or kid.tag in ("ul", "ol", "dl", "table", "div", "pre"):
+            return index
+    return len(node.kids)
 
 
 def _list_block(node) -> dict:
     """One list block.
 
     An item is a plain string when it has no inline markup and no
-    nested list, else the object {text, runs?, blocks?}. A nested list
-    goes into its item's ``blocks``. Order lives in ``items``. The
+    nested block, else the object {text, runs?, blocks?}. What follows the
+    lead goes into its item's ``blocks``. Order lives in ``items``. The
     ordered flag comes from the element tag of the list.
     """
     items = []
     for kid in node.kids:
         if isinstance(kid, str):
             continue
-        nested = [sub for sub in kid.kids if not isinstance(sub, str) and sub.tag in ("ul", "ol")]
-        own = _Node(kid.tag, kid.attrs)
-        own.kids = _own_kids(kid)
+        split = _item_split(kid)
+        own, rest = _Node(kid.tag, kid.attrs), _Node(kid.tag, kid.attrs)
+        own.kids, rest.kids = kid.kids[:split], kid.kids[split:]
         text = _clean(node_text(own))
+        nested = blocks_of(rest)
         if not text and not nested:
             continue
         runs = inline_runs(own)
@@ -236,10 +248,7 @@ def _list_block(node) -> dict:
         if has_markup(runs):
             item["runs"] = runs
         if nested:
-            blocks: list[dict] = []
-            for sub in nested:
-                blocks.extend(block_of(sub))
-            item["blocks"] = blocks
+            item["blocks"] = nested
         items.append(item)
     return {"kind": "list", "ordered": node.tag == "ol", "items": items}
 
