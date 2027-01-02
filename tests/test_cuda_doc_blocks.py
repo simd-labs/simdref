@@ -119,3 +119,14 @@ class TestListOrdered:
         nested = block["items"][0]["blocks"][0]
         assert block["ordered"] is False
         assert nested["ordered"] is False
+
+
+def test_list_item_keeps_the_page_order() -> None:
+    from simdref.docblocks import blocks_of, build_tree
+
+    html = "<ul><li><p>First.</p><ul><li><p>inner</p></li></ul><p>Last.</p></li></ul>"
+    [block] = blocks_of(build_tree(html))
+    [item] = block["items"]
+    assert item["text"] == "First."
+    assert [b["kind"] for b in item["blocks"]] == ["list", "paragraph"]
+    assert item["blocks"][1]["text"] == "Last."
