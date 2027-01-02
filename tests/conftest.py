@@ -14,6 +14,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable
 
+import pytest
+
+from simdref import ingest_sources
 from simdref.ingest_catalog import (
     link_records,
     parse_arm_intrinsics_payload,
@@ -34,6 +37,14 @@ FIXTURES_DIR: Path = Path(__file__).resolve().parent / "fixtures"
 os.environ.setdefault("SIMDREF_SKIP_AUTOUPDATE", "1")
 # The lock and journal tests open the database without this user setting.
 os.environ.pop("SIMDREF_DB_IMMUTABLE", None)
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _no_local_a64_xml():
+    """Tests expect the texts of a checkout without the A64 XML release in vendor/."""
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(ingest_sources, "LOCAL_ARM_A64_XML_ARCHIVES", [])
+        yield
 
 
 def _iso_now() -> str:
