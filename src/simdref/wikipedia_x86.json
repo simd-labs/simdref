@@ -1,0 +1,929 @@
+{
+ "license": "The texts in this file are from English Wikipedia, by the editors of the named article revisions. They are licensed under CC-BY-SA-4.0, https://creativecommons.org/licenses/by-sa/4.0/ , not under the licence of this repository. Changes: table cells are joined and the wiki markup is removed.",
+ "rows": [
+  {
+   "mnemonic": "BLCFILL",
+   "text": "Fill from lowest clear bit",
+   "operation": "x & (x + 1)",
+   "article": "List of discontinued x86 instructions",
+   "revision": 1393997677
+  },
+  {
+   "mnemonic": "BLCI",
+   "text": "Isolate lowest clear bit",
+   "operation": "x | ~(x + 1)",
+   "article": "List of discontinued x86 instructions",
+   "revision": 1393997677
+  },
+  {
+   "mnemonic": "BLCIC",
+   "text": "Isolate lowest clear bit and complement",
+   "operation": "~x & (x + 1)",
+   "article": "List of discontinued x86 instructions",
+   "revision": 1393997677
+  },
+  {
+   "mnemonic": "BLCMSK",
+   "text": "Mask from lowest clear bit",
+   "operation": "x ^ (x + 1)",
+   "article": "List of discontinued x86 instructions",
+   "revision": 1393997677
+  },
+  {
+   "mnemonic": "BLCS",
+   "text": "Set lowest clear bit",
+   "operation": "x | (x + 1)",
+   "article": "List of discontinued x86 instructions",
+   "revision": 1393997677
+  },
+  {
+   "mnemonic": "BLSFILL",
+   "text": "Fill from lowest set bit",
+   "operation": "x | (x − 1)",
+   "article": "List of discontinued x86 instructions",
+   "revision": 1393997677
+  },
+  {
+   "mnemonic": "BLSIC",
+   "text": "Isolate lowest set bit and complement",
+   "operation": "~x | (x − 1)",
+   "article": "List of discontinued x86 instructions",
+   "revision": 1393997677
+  },
+  {
+   "mnemonic": "CLGI",
+   "text": "Clear GIF.",
+   "operation": "",
+   "article": "List of x86 virtualization instructions",
+   "revision": 1371764487
+  },
+  {
+   "mnemonic": "FEMMS",
+   "text": "Faster Enter/Exit of the MMX or x87 floating-point state",
+   "operation": "",
+   "article": "List of discontinued x86 instructions",
+   "revision": 1393997677
+  },
+  {
+   "mnemonic": "INVLPGA",
+   "text": "Invalidate TLB mappings for the virtual page specified in rAX and the ASID (Address Space IDentifier) specified in ECX.",
+   "operation": "",
+   "article": "List of x86 virtualization instructions",
+   "revision": 1371764487
+  },
+  {
+   "mnemonic": "MCOMMIT",
+   "text": "Ensure that all preceding stores in thread have been committed to memory, and that any errors encountered by these stores have been signalled to any associated error logging resources. The set of errors that can be reported and the logging mechanism are platform-specific.\nSets EFLAGS.CF to 0 if any errors occurred, 1 otherwise.",
+   "operation": "",
+   "article": "List of x86 instructions",
+   "revision": 1394004673
+  },
+  {
+   "mnemonic": "PAVGUSB",
+   "text": "Average of unsigned packed 8-bit integers:",
+   "operation": "dst <- (src+dst+1) >> 1",
+   "article": "List of discontinued x86 instructions",
+   "revision": 1393997677
+  },
+  {
+   "mnemonic": "PF2ID",
+   "text": "Converts packed floating-point operand to packed 32-bit signed integer, with round-to-zero",
+   "operation": "",
+   "article": "List of discontinued x86 instructions",
+   "revision": 1393997677
+  },
+  {
+   "mnemonic": "PF2IW",
+   "text": "Packed 32-bit floating-point to 16-bit signed integer conversion, with round-to-zero",
+   "operation": "",
+   "article": "List of discontinued x86 instructions",
+   "revision": 1393997677
+  },
+  {
+   "mnemonic": "PFACC",
+   "text": "Floating-point accumulate (horizontal add):",
+   "operation": "dst[31:0] <- dst[31:0] + dst[63:32]\ndst[63:32] <- src[31:0] + src[63:32]",
+   "article": "List of discontinued x86 instructions",
+   "revision": 1393997677
+  },
+  {
+   "mnemonic": "PFADD",
+   "text": "Packed floating-point addition:",
+   "operation": "dst <- dst + src",
+   "article": "List of discontinued x86 instructions",
+   "revision": 1393997677
+  },
+  {
+   "mnemonic": "PFCMPEQ",
+   "text": "Packed floating-point comparison, equal:",
+   "operation": "dst <- (dst == src) ? 0xFFFFFFFF : 0",
+   "article": "List of discontinued x86 instructions",
+   "revision": 1393997677
+  },
+  {
+   "mnemonic": "PFCMPGE",
+   "text": "Packed floating-point comparison, greater than or equal:",
+   "operation": "dst <- (dst >= src) ? 0xFFFFFFFF : 0",
+   "article": "List of discontinued x86 instructions",
+   "revision": 1393997677
+  },
+  {
+   "mnemonic": "PFCMPGT",
+   "text": "Packed floating-point comparison, greater than:",
+   "operation": "dst <- (dst > src) ? 0xFFFFFFFF : 0",
+   "article": "List of discontinued x86 instructions",
+   "revision": 1393997677
+  },
+  {
+   "mnemonic": "PFMAX",
+   "text": "Packed floating-point maximum:",
+   "operation": "dst <- (dst > src) ? dst : src",
+   "article": "List of discontinued x86 instructions",
+   "revision": 1393997677
+  },
+  {
+   "mnemonic": "PFMIN",
+   "text": "Packed floating-point minimum:",
+   "operation": "dst <- (dst < src) ? dst : src",
+   "article": "List of discontinued x86 instructions",
+   "revision": 1393997677
+  },
+  {
+   "mnemonic": "PFMUL",
+   "text": "Packed floating-point multiplication:",
+   "operation": "dst <- dst * src",
+   "article": "List of discontinued x86 instructions",
+   "revision": 1393997677
+  },
+  {
+   "mnemonic": "PFNACC",
+   "text": "Packed Floating-Point Negative Accumulate:",
+   "operation": "dst[31:0] <- dst[31:0] − dst[63:32]\ndst[63:32] <- src[31:0] − src[63:32]",
+   "article": "List of discontinued x86 instructions",
+   "revision": 1393997677
+  },
+  {
+   "mnemonic": "PFPNACC",
+   "text": "Packed Floating-Point Positive-Negative Accumulate:",
+   "operation": "dst[31:0] <- dst[31:0] − dst[63:32]\ndst[63:32] <- src[31:0] + src[63:32]",
+   "article": "List of discontinued x86 instructions",
+   "revision": 1393997677
+  },
+  {
+   "mnemonic": "PFRCP",
+   "text": "Floating-point reciprocal approximation (at least 14 bit precision):",
+   "operation": "temp <- approx(1.0/src[31:0])\ndst[31:0] <- temp\ndst[63:32] <- temp",
+   "article": "List of discontinued x86 instructions",
+   "revision": 1393997677
+  },
+  {
+   "mnemonic": "PFRCPIT1",
+   "text": "Packed floating-point reciprocal, first iteration step",
+   "operation": "",
+   "article": "List of discontinued x86 instructions",
+   "revision": 1393997677
+  },
+  {
+   "mnemonic": "PFRCPIT2",
+   "text": "Packed floating-point reciprocal/reciprocal square root, second iteration step",
+   "operation": "",
+   "article": "List of discontinued x86 instructions",
+   "revision": 1393997677
+  },
+  {
+   "mnemonic": "PFRSQIT1",
+   "text": "Packed floating-point reciprocal square root, first iteration step",
+   "operation": "",
+   "article": "List of discontinued x86 instructions",
+   "revision": 1393997677
+  },
+  {
+   "mnemonic": "PFRSQRT",
+   "text": "Floating-point reciprocal square root approximation (at least 15 bit precision):",
+   "operation": "temp <- approx(1.0/sqrt(src[31:0]))\ndst[31:0] <- temp\ndst[63:32] <- temp",
+   "article": "List of discontinued x86 instructions",
+   "revision": 1393997677
+  },
+  {
+   "mnemonic": "PFSUB",
+   "text": "Packed floating-point subtraction:",
+   "operation": "dst <- dst − src",
+   "article": "List of discontinued x86 instructions",
+   "revision": 1393997677
+  },
+  {
+   "mnemonic": "PFSUBR",
+   "text": "Packed floating-point reverse subtraction:",
+   "operation": "dst <- src − dst",
+   "article": "List of discontinued x86 instructions",
+   "revision": 1393997677
+  },
+  {
+   "mnemonic": "PI2FD",
+   "text": "Packed 32-bit signed integer to floating-point conversion, with round-to-zero",
+   "operation": "",
+   "article": "List of discontinued x86 instructions",
+   "revision": 1393997677
+  },
+  {
+   "mnemonic": "PI2FW",
+   "text": "Packed 16-bit signed integer to 32-bit floating-point conversion",
+   "operation": "",
+   "article": "List of discontinued x86 instructions",
+   "revision": 1393997677
+  },
+  {
+   "mnemonic": "PMULHRW",
+   "text": "Multiply signed packed 16-bit integers with rounding and store the high 16 bits:",
+   "operation": "dst <- ((dst * src) + 0x8000) >> 16",
+   "article": "List of discontinued x86 instructions",
+   "revision": 1393997677
+  },
+  {
+   "mnemonic": "PREFETCH",
+   "text": "Prefetch cache line.",
+   "operation": "",
+   "article": "List of x86 instructions",
+   "revision": 1394004673
+  },
+  {
+   "mnemonic": "PSMASH",
+   "text": "Page Smash: expands a 2MB-page RMP entry into a corresponding set of contiguous 4KB-page RMP entries. The 2 MB page's system physical address is specified in the RAX register.",
+   "operation": "",
+   "article": "List of x86 virtualization instructions",
+   "revision": 1371764487
+  },
+  {
+   "mnemonic": "PSWAPD",
+   "text": "Packed Swap Doubleword:",
+   "operation": "dst[31:0] <- src[63:32]\ndst[63:32] <- src[31:0]",
+   "article": "List of discontinued x86 instructions",
+   "revision": 1393997677
+  },
+  {
+   "mnemonic": "PVALIDATE",
+   "text": "Validate or rescind validation of a guest page's RMP entry. The guest virtual address is specified in the register operand rAX.",
+   "operation": "",
+   "article": "List of x86 virtualization instructions",
+   "revision": 1371764487
+  },
+  {
+   "mnemonic": "RMPADJUST",
+   "text": "Adjust RMP permissions for a guest page. The guest virtual address is specified in the RAX register. The page size is specified in RCX[0]. The target VMPL (Virtual Machine Privilege Level) and its permissions are specified in the RDX register.",
+   "operation": "",
+   "article": "List of x86 virtualization instructions",
+   "revision": 1371764487
+  },
+  {
+   "mnemonic": "RMPUPDATE",
+   "text": "Write a new RMP entry. The system physical address of a page whose RMP entry is modified is specified in the RAX register. The RCX register provides the effective address of a 16-byte data structure which contains the new RMP state.",
+   "operation": "",
+   "article": "List of x86 virtualization instructions",
+   "revision": 1371764487
+  },
+  {
+   "mnemonic": "SKINIT",
+   "text": "Secure Init and Jump with Attestation.\nInitializes CPU to known state, designates a 64 Kbyte memory area specified by EAX as an SLB (\"Secure Loader Block\"), submits a copy of the memory area to the system TPM for validation using a digital signature, then jumps into the SLB.",
+   "operation": "",
+   "article": "List of x86 virtualization instructions",
+   "revision": 1371764487
+  },
+  {
+   "mnemonic": "STGI",
+   "text": "Set GIF (Global Interrupt Flag).",
+   "operation": "",
+   "article": "List of x86 virtualization instructions",
+   "revision": 1371764487
+  },
+  {
+   "mnemonic": "T1MSKC",
+   "text": "Inverse mask from trailing ones",
+   "operation": "~x | (x + 1)",
+   "article": "List of discontinued x86 instructions",
+   "revision": 1393997677
+  },
+  {
+   "mnemonic": "TLBSYNC",
+   "text": "Synchronize TLB invalidations.\nWait until all TLB invalidations signalled by preceding invocations of the INVLPGB instruction on the same logical processor have been responded to by all processors in the system. Instruction is serializing.",
+   "operation": "",
+   "article": "List of x86 instructions",
+   "revision": 1394004673
+  },
+  {
+   "mnemonic": "TZMSK",
+   "text": "Mask from trailing zeros",
+   "operation": "~x & (x − 1)",
+   "article": "List of discontinued x86 instructions",
+   "revision": 1393997677
+  },
+  {
+   "mnemonic": "VFMADDPD",
+   "text": "Fused Multiply-Add of Packed Double-Precision Floating-Point Values",
+   "operation": "",
+   "article": "List of discontinued x86 instructions",
+   "revision": 1393997677
+  },
+  {
+   "mnemonic": "VFMADDPS",
+   "text": "Fused Multiply-Add of Packed Single-Precision Floating-Point Values",
+   "operation": "",
+   "article": "List of discontinued x86 instructions",
+   "revision": 1393997677
+  },
+  {
+   "mnemonic": "VFMADDSD",
+   "text": "Fused Multiply-Add of Scalar Double-Precision Floating-Point Values",
+   "operation": "",
+   "article": "List of discontinued x86 instructions",
+   "revision": 1393997677
+  },
+  {
+   "mnemonic": "VFMADDSS",
+   "text": "Fused Multiply-Add of Scalar Single-Precision Floating-Point Values",
+   "operation": "",
+   "article": "List of discontinued x86 instructions",
+   "revision": 1393997677
+  },
+  {
+   "mnemonic": "VFMADDSUBPD",
+   "text": "Fused Multiply-Alternating Add/Subtract of Packed Double-Precision Floating-Point Values",
+   "operation": "",
+   "article": "List of discontinued x86 instructions",
+   "revision": 1393997677
+  },
+  {
+   "mnemonic": "VFMADDSUBPS",
+   "text": "Fused Multiply-Alternating Add/Subtract of Packed Single-Precision Floating-Point Values",
+   "operation": "",
+   "article": "List of discontinued x86 instructions",
+   "revision": 1393997677
+  },
+  {
+   "mnemonic": "VFMSUBADDPD",
+   "text": "Fused Multiply-Alternating Subtract/Add of Packed Double-Precision Floating-Point Values",
+   "operation": "",
+   "article": "List of discontinued x86 instructions",
+   "revision": 1393997677
+  },
+  {
+   "mnemonic": "VFMSUBADDPS",
+   "text": "Fused Multiply-Alternating Subtract/Add of Packed Single-Precision Floating-Point Values",
+   "operation": "",
+   "article": "List of discontinued x86 instructions",
+   "revision": 1393997677
+  },
+  {
+   "mnemonic": "VFMSUBPD",
+   "text": "Fused Multiply-Subtract of Packed Double-Precision Floating-Point Values",
+   "operation": "",
+   "article": "List of discontinued x86 instructions",
+   "revision": 1393997677
+  },
+  {
+   "mnemonic": "VFMSUBPS",
+   "text": "Fused Multiply-Subtract of Packed Single-Precision Floating-Point Values",
+   "operation": "",
+   "article": "List of discontinued x86 instructions",
+   "revision": 1393997677
+  },
+  {
+   "mnemonic": "VFMSUBSD",
+   "text": "Fused Multiply-Subtract of Scalar Double-Precision Floating-Point Values",
+   "operation": "",
+   "article": "List of discontinued x86 instructions",
+   "revision": 1393997677
+  },
+  {
+   "mnemonic": "VFMSUBSS",
+   "text": "Fused Multiply-Subtract of Scalar Single-Precision Floating-Point Values",
+   "operation": "",
+   "article": "List of discontinued x86 instructions",
+   "revision": 1393997677
+  },
+  {
+   "mnemonic": "VFNMADDPD",
+   "text": "Fused Negative Multiply-Add of Packed Double-Precision Floating-Point Values",
+   "operation": "",
+   "article": "List of discontinued x86 instructions",
+   "revision": 1393997677
+  },
+  {
+   "mnemonic": "VFNMADDPS",
+   "text": "Fused Negative Multiply-Add of Packed Single-Precision Floating-Point Values",
+   "operation": "",
+   "article": "List of discontinued x86 instructions",
+   "revision": 1393997677
+  },
+  {
+   "mnemonic": "VFNMADDSD",
+   "text": "Fused Negative Multiply-Add of Scalar Double-Precision Floating-Point Values",
+   "operation": "",
+   "article": "List of discontinued x86 instructions",
+   "revision": 1393997677
+  },
+  {
+   "mnemonic": "VFNMADDSS",
+   "text": "Fused Negative Multiply-Add of Scalar Single-Precision Floating-Point Values",
+   "operation": "",
+   "article": "List of discontinued x86 instructions",
+   "revision": 1393997677
+  },
+  {
+   "mnemonic": "VFNMSUBPD",
+   "text": "Fused Negative Multiply-Subtract of Packed Double-Precision Floating-Point Values",
+   "operation": "",
+   "article": "List of discontinued x86 instructions",
+   "revision": 1393997677
+  },
+  {
+   "mnemonic": "VFNMSUBPS",
+   "text": "Fused Negative Multiply-Subtract of Packed Single-Precision Floating-Point Values",
+   "operation": "",
+   "article": "List of discontinued x86 instructions",
+   "revision": 1393997677
+  },
+  {
+   "mnemonic": "VFNMSUBSD",
+   "text": "Fused Negative Multiply-Subtract of Scalar Double-Precision Floating-Point Values",
+   "operation": "",
+   "article": "List of discontinued x86 instructions",
+   "revision": 1393997677
+  },
+  {
+   "mnemonic": "VFNMSUBSS",
+   "text": "Fused Negative Multiply-Subtract of Scalar Single-Precision Floating-Point Values",
+   "operation": "",
+   "article": "List of discontinued x86 instructions",
+   "revision": 1393997677
+  },
+  {
+   "mnemonic": "VFRCZPD",
+   "text": "Extract fractional portion of floating-point value.\nVariant: Packed FP64",
+   "operation": "",
+   "article": "List of discontinued x86 instructions",
+   "revision": 1393997677
+  },
+  {
+   "mnemonic": "VFRCZPS",
+   "text": "Extract fractional portion of floating-point value.\nVariant: Packed FP32",
+   "operation": "",
+   "article": "List of discontinued x86 instructions",
+   "revision": 1393997677
+  },
+  {
+   "mnemonic": "VFRCZSD",
+   "text": "Extract fractional portion of floating-point value.\nVariant: Scalar FP64",
+   "operation": "",
+   "article": "List of discontinued x86 instructions",
+   "revision": 1393997677
+  },
+  {
+   "mnemonic": "VFRCZSS",
+   "text": "Extract fractional portion of floating-point value.\nVariant: Scalar FP32",
+   "operation": "",
+   "article": "List of discontinued x86 instructions",
+   "revision": 1393997677
+  },
+  {
+   "mnemonic": "VMLOAD",
+   "text": "Load a specific subset of processor state from the VMCB specified by the physical address in the rAX register.",
+   "operation": "",
+   "article": "List of x86 virtualization instructions",
+   "revision": 1371764487
+  },
+  {
+   "mnemonic": "VMMCALL",
+   "text": "Call to VM monitor from guest by causing a VMEXIT.",
+   "operation": "",
+   "article": "List of x86 virtualization instructions",
+   "revision": 1371764487
+  },
+  {
+   "mnemonic": "VMRUN",
+   "text": "Run virtual machine managed by the VMCB (Virtual Machine Control Block) specified by physical address in rAX.",
+   "operation": "",
+   "article": "List of x86 virtualization instructions",
+   "revision": 1371764487
+  },
+  {
+   "mnemonic": "VMSAVE",
+   "text": "Save a specific subset of processor state to the VMCB specified by the physical address in the rAX register.",
+   "operation": "",
+   "article": "List of x86 virtualization instructions",
+   "revision": 1371764487
+  },
+  {
+   "mnemonic": "VPCMOV",
+   "text": "Vector per-bit-lane conditional move.\nVPCMOV dst,src1,src2,src3 performs the equivalent of dst <- (src1 AND src3) OR (src2 AND NOT(src3))",
+   "operation": "",
+   "article": "List of discontinued x86 instructions",
+   "revision": 1393997677
+  },
+  {
+   "mnemonic": "VPCOMB",
+   "text": "Vector integer compare.\nFor each vector-register lane, compare src1 to src2, then set destination to all-1s if the comparison passes, all-0s if it fails. The imm8 argument specifies comparison function to perform:\n* 0: LT (less-than)\n* 1: LE (less-than-or-equal)\n* 2: GT (greater-than)\n* 3: GE (greater-than-or-equal)\n* 4: EQ (equal)\n* 5: NE (not-equal)\n* 6: FALSE (always-false)\n* 7: TRUE (always-true)\nVariant: Signed 8-bit lanes",
+   "operation": "",
+   "article": "List of discontinued x86 instructions",
+   "revision": 1393997677
+  },
+  {
+   "mnemonic": "VPCOMD",
+   "text": "Vector integer compare.\nFor each vector-register lane, compare src1 to src2, then set destination to all-1s if the comparison passes, all-0s if it fails. The imm8 argument specifies comparison function to perform:\n* 0: LT (less-than)\n* 1: LE (less-than-or-equal)\n* 2: GT (greater-than)\n* 3: GE (greater-than-or-equal)\n* 4: EQ (equal)\n* 5: NE (not-equal)\n* 6: FALSE (always-false)\n* 7: TRUE (always-true)\nVariant: Signed 32-bit lanes",
+   "operation": "",
+   "article": "List of discontinued x86 instructions",
+   "revision": 1393997677
+  },
+  {
+   "mnemonic": "VPCOMQ",
+   "text": "Vector integer compare.\nFor each vector-register lane, compare src1 to src2, then set destination to all-1s if the comparison passes, all-0s if it fails. The imm8 argument specifies comparison function to perform:\n* 0: LT (less-than)\n* 1: LE (less-than-or-equal)\n* 2: GT (greater-than)\n* 3: GE (greater-than-or-equal)\n* 4: EQ (equal)\n* 5: NE (not-equal)\n* 6: FALSE (always-false)\n* 7: TRUE (always-true)\nVariant: Signed 64-bit lanes",
+   "operation": "",
+   "article": "List of discontinued x86 instructions",
+   "revision": 1393997677
+  },
+  {
+   "mnemonic": "VPCOMUB",
+   "text": "Vector integer compare.\nFor each vector-register lane, compare src1 to src2, then set destination to all-1s if the comparison passes, all-0s if it fails. The imm8 argument specifies comparison function to perform:\n* 0: LT (less-than)\n* 1: LE (less-than-or-equal)\n* 2: GT (greater-than)\n* 3: GE (greater-than-or-equal)\n* 4: EQ (equal)\n* 5: NE (not-equal)\n* 6: FALSE (always-false)\n* 7: TRUE (always-true)\nVariant: Unsigned 8-bit lanes",
+   "operation": "",
+   "article": "List of discontinued x86 instructions",
+   "revision": 1393997677
+  },
+  {
+   "mnemonic": "VPCOMUD",
+   "text": "Vector integer compare.\nFor each vector-register lane, compare src1 to src2, then set destination to all-1s if the comparison passes, all-0s if it fails. The imm8 argument specifies comparison function to perform:\n* 0: LT (less-than)\n* 1: LE (less-than-or-equal)\n* 2: GT (greater-than)\n* 3: GE (greater-than-or-equal)\n* 4: EQ (equal)\n* 5: NE (not-equal)\n* 6: FALSE (always-false)\n* 7: TRUE (always-true)\nVariant: Unsigned 32-bit lanes",
+   "operation": "",
+   "article": "List of discontinued x86 instructions",
+   "revision": 1393997677
+  },
+  {
+   "mnemonic": "VPCOMUQ",
+   "text": "Vector integer compare.\nFor each vector-register lane, compare src1 to src2, then set destination to all-1s if the comparison passes, all-0s if it fails. The imm8 argument specifies comparison function to perform:\n* 0: LT (less-than)\n* 1: LE (less-than-or-equal)\n* 2: GT (greater-than)\n* 3: GE (greater-than-or-equal)\n* 4: EQ (equal)\n* 5: NE (not-equal)\n* 6: FALSE (always-false)\n* 7: TRUE (always-true)\nVariant: Unsigned 64-bit lanes",
+   "operation": "",
+   "article": "List of discontinued x86 instructions",
+   "revision": 1393997677
+  },
+  {
+   "mnemonic": "VPCOMUW",
+   "text": "Vector integer compare.\nFor each vector-register lane, compare src1 to src2, then set destination to all-1s if the comparison passes, all-0s if it fails. The imm8 argument specifies comparison function to perform:\n* 0: LT (less-than)\n* 1: LE (less-than-or-equal)\n* 2: GT (greater-than)\n* 3: GE (greater-than-or-equal)\n* 4: EQ (equal)\n* 5: NE (not-equal)\n* 6: FALSE (always-false)\n* 7: TRUE (always-true)\nVariant: Unsigned 16-bit lanes",
+   "operation": "",
+   "article": "List of discontinued x86 instructions",
+   "revision": 1393997677
+  },
+  {
+   "mnemonic": "VPCOMW",
+   "text": "Vector integer compare.\nFor each vector-register lane, compare src1 to src2, then set destination to all-1s if the comparison passes, all-0s if it fails. The imm8 argument specifies comparison function to perform:\n* 0: LT (less-than)\n* 1: LE (less-than-or-equal)\n* 2: GT (greater-than)\n* 3: GE (greater-than-or-equal)\n* 4: EQ (equal)\n* 5: NE (not-equal)\n* 6: FALSE (always-false)\n* 7: TRUE (always-true)\nVariant: Signed 16-bit lanes",
+   "operation": "",
+   "article": "List of discontinued x86 instructions",
+   "revision": 1393997677
+  },
+  {
+   "mnemonic": "VPERMIL2PD",
+   "text": "Permute two-source double-precision floating-point values.",
+   "operation": "",
+   "article": "List of discontinued x86 instructions",
+   "revision": 1393997677
+  },
+  {
+   "mnemonic": "VPERMIL2PS",
+   "text": "Permute two-source single-precision floating-point values.",
+   "operation": "",
+   "article": "List of discontinued x86 instructions",
+   "revision": 1393997677
+  },
+  {
+   "mnemonic": "VPHADDBD",
+   "text": "Vector Integer Horizontal Add.\nFor each N-bit lane, split the lane into a series of M-bit lanes, add the M-bit lanes together, then store the result into the destination as an N-bit zero/sign-extended value.\nVariant: 4x8bit -> 32bit, signed",
+   "operation": "",
+   "article": "List of discontinued x86 instructions",
+   "revision": 1393997677
+  },
+  {
+   "mnemonic": "VPHADDBQ",
+   "text": "Vector Integer Horizontal Add.\nFor each N-bit lane, split the lane into a series of M-bit lanes, add the M-bit lanes together, then store the result into the destination as an N-bit zero/sign-extended value.\nVariant: 8x8bit -> 64bit, signed",
+   "operation": "",
+   "article": "List of discontinued x86 instructions",
+   "revision": 1393997677
+  },
+  {
+   "mnemonic": "VPHADDBW",
+   "text": "Vector Integer Horizontal Add.\nFor each N-bit lane, split the lane into a series of M-bit lanes, add the M-bit lanes together, then store the result into the destination as an N-bit zero/sign-extended value.\nVariant: 2x8bit -> 16bit, signed",
+   "operation": "",
+   "article": "List of discontinued x86 instructions",
+   "revision": 1393997677
+  },
+  {
+   "mnemonic": "VPHADDDQ",
+   "text": "Vector Integer Horizontal Add.\nFor each N-bit lane, split the lane into a series of M-bit lanes, add the M-bit lanes together, then store the result into the destination as an N-bit zero/sign-extended value.\nVariant: 2x32bit -> 64bit, signed",
+   "operation": "",
+   "article": "List of discontinued x86 instructions",
+   "revision": 1393997677
+  },
+  {
+   "mnemonic": "VPHADDUBD",
+   "text": "Vector Integer Horizontal Add.\nFor each N-bit lane, split the lane into a series of M-bit lanes, add the M-bit lanes together, then store the result into the destination as an N-bit zero/sign-extended value.\nVariant: 4x8bit -> 32bit, unsigned",
+   "operation": "",
+   "article": "List of discontinued x86 instructions",
+   "revision": 1393997677
+  },
+  {
+   "mnemonic": "VPHADDUBQ",
+   "text": "Vector Integer Horizontal Add.\nFor each N-bit lane, split the lane into a series of M-bit lanes, add the M-bit lanes together, then store the result into the destination as an N-bit zero/sign-extended value.\nVariant: 8x8bit -> 64bit, unsigned",
+   "operation": "",
+   "article": "List of discontinued x86 instructions",
+   "revision": 1393997677
+  },
+  {
+   "mnemonic": "VPHADDUBW",
+   "text": "Vector Integer Horizontal Add.\nFor each N-bit lane, split the lane into a series of M-bit lanes, add the M-bit lanes together, then store the result into the destination as an N-bit zero/sign-extended value.\nVariant: 2x8bit -> 16bit, unsigned",
+   "operation": "",
+   "article": "List of discontinued x86 instructions",
+   "revision": 1393997677
+  },
+  {
+   "mnemonic": "VPHADDUDQ",
+   "text": "Vector Integer Horizontal Add.\nFor each N-bit lane, split the lane into a series of M-bit lanes, add the M-bit lanes together, then store the result into the destination as an N-bit zero/sign-extended value.\nVariant: 2x32bit -> 64bit, unsigned",
+   "operation": "",
+   "article": "List of discontinued x86 instructions",
+   "revision": 1393997677
+  },
+  {
+   "mnemonic": "VPHADDUWD",
+   "text": "Vector Integer Horizontal Add.\nFor each N-bit lane, split the lane into a series of M-bit lanes, add the M-bit lanes together, then store the result into the destination as an N-bit zero/sign-extended value.\nVariant: 2x16bit -> 32bit, unsigned",
+   "operation": "",
+   "article": "List of discontinued x86 instructions",
+   "revision": 1393997677
+  },
+  {
+   "mnemonic": "VPHADDUWQ",
+   "text": "Vector Integer Horizontal Add.\nFor each N-bit lane, split the lane into a series of M-bit lanes, add the M-bit lanes together, then store the result into the destination as an N-bit zero/sign-extended value.\nVariant: 4x16bit -> 64bit, unsigned",
+   "operation": "",
+   "article": "List of discontinued x86 instructions",
+   "revision": 1393997677
+  },
+  {
+   "mnemonic": "VPHADDWD",
+   "text": "Vector Integer Horizontal Add.\nFor each N-bit lane, split the lane into a series of M-bit lanes, add the M-bit lanes together, then store the result into the destination as an N-bit zero/sign-extended value.\nVariant: 2x16bit -> 32bit, signed",
+   "operation": "",
+   "article": "List of discontinued x86 instructions",
+   "revision": 1393997677
+  },
+  {
+   "mnemonic": "VPHADDWQ",
+   "text": "Vector Integer Horizontal Add.\nFor each N-bit lane, split the lane into a series of M-bit lanes, add the M-bit lanes together, then store the result into the destination as an N-bit zero/sign-extended value.\nVariant: 4x16bit -> 64bit, signed",
+   "operation": "",
+   "article": "List of discontinued x86 instructions",
+   "revision": 1393997677
+  },
+  {
+   "mnemonic": "VPHSUBBW",
+   "text": "Vector Integer Horizontal Subtract.\nFor each N-bit lane, split the lane into two signed sub-lanes of N/2 bits each, then subtract the upper lane from the lower lane, then store the result as a signed N-bit result.\nVariant: 2x8bit -> 16bit",
+   "operation": "",
+   "article": "List of discontinued x86 instructions",
+   "revision": 1393997677
+  },
+  {
+   "mnemonic": "VPHSUBDQ",
+   "text": "Vector Integer Horizontal Subtract.\nFor each N-bit lane, split the lane into two signed sub-lanes of N/2 bits each, then subtract the upper lane from the lower lane, then store the result as a signed N-bit result.\nVariant: 2x32bit -> 64bit",
+   "operation": "",
+   "article": "List of discontinued x86 instructions",
+   "revision": 1393997677
+  },
+  {
+   "mnemonic": "VPHSUBWD",
+   "text": "Vector Integer Horizontal Subtract.\nFor each N-bit lane, split the lane into two signed sub-lanes of N/2 bits each, then subtract the upper lane from the lower lane, then store the result as a signed N-bit result.\nVariant: 2x16bit -> 32bit",
+   "operation": "",
+   "article": "List of discontinued x86 instructions",
+   "revision": 1393997677
+  },
+  {
+   "mnemonic": "VPMACSDD",
+   "text": "Vector Signed Integer Multiply-Add.\nFor each N-bit lane, perform dest <- src1*src2 + src3\nFor src1 and src2, the factors to multiply may be taken as signed values from the low half of each lane, high half of each lane or the lane in full (picked in the same way for src1 and src2) − the addend and the result use the full lane.\nVariant: 32-bit, full-lane",
+   "operation": "",
+   "article": "List of discontinued x86 instructions",
+   "revision": 1393997677
+  },
+  {
+   "mnemonic": "VPMACSDQH",
+   "text": "Vector Signed Integer Multiply-Add.\nFor each N-bit lane, perform dest <- src1*src2 + src3\nFor src1 and src2, the factors to multiply may be taken as signed values from the low half of each lane, high half of each lane or the lane in full (picked in the same way for src1 and src2) − the addend and the result use the full lane.\nVariant: 64-bit, high-half",
+   "operation": "",
+   "article": "List of discontinued x86 instructions",
+   "revision": 1393997677
+  },
+  {
+   "mnemonic": "VPMACSDQL",
+   "text": "Vector Signed Integer Multiply-Add.\nFor each N-bit lane, perform dest <- src1*src2 + src3\nFor src1 and src2, the factors to multiply may be taken as signed values from the low half of each lane, high half of each lane or the lane in full (picked in the same way for src1 and src2) − the addend and the result use the full lane.\nVariant: 64-bit, low-half",
+   "operation": "",
+   "article": "List of discontinued x86 instructions",
+   "revision": 1393997677
+  },
+  {
+   "mnemonic": "VPMACSSDD",
+   "text": "Vector Signed Integer Multiply-Add.\nFor each N-bit lane, perform dest <- src1*src2 + src3\nFor src1 and src2, the factors to multiply may be taken as signed values from the low half of each lane, high half of each lane or the lane in full (picked in the same way for src1 and src2) − the addend and the result use the full lane.\nVariant: 32-bit, full-lane, saturating",
+   "operation": "",
+   "article": "List of discontinued x86 instructions",
+   "revision": 1393997677
+  },
+  {
+   "mnemonic": "VPMACSSDQH",
+   "text": "Vector Signed Integer Multiply-Add.\nFor each N-bit lane, perform dest <- src1*src2 + src3\nFor src1 and src2, the factors to multiply may be taken as signed values from the low half of each lane, high half of each lane or the lane in full (picked in the same way for src1 and src2) − the addend and the result use the full lane.\nVariant: 64-bit, high-half, saturating",
+   "operation": "",
+   "article": "List of discontinued x86 instructions",
+   "revision": 1393997677
+  },
+  {
+   "mnemonic": "VPMACSSDQL",
+   "text": "Vector Signed Integer Multiply-Add.\nFor each N-bit lane, perform dest <- src1*src2 + src3\nFor src1 and src2, the factors to multiply may be taken as signed values from the low half of each lane, high half of each lane or the lane in full (picked in the same way for src1 and src2) − the addend and the result use the full lane.\nVariant: 64-bit, low-half, saturating",
+   "operation": "",
+   "article": "List of discontinued x86 instructions",
+   "revision": 1393997677
+  },
+  {
+   "mnemonic": "VPMACSSWD",
+   "text": "Vector Signed Integer Multiply-Add.\nFor each N-bit lane, perform dest <- src1*src2 + src3\nFor src1 and src2, the factors to multiply may be taken as signed values from the low half of each lane, high half of each lane or the lane in full (picked in the same way for src1 and src2) − the addend and the result use the full lane.\nVariant: 32-bit, low-half, saturating",
+   "operation": "",
+   "article": "List of discontinued x86 instructions",
+   "revision": 1393997677
+  },
+  {
+   "mnemonic": "VPMACSSWW",
+   "text": "Vector Signed Integer Multiply-Add.\nFor each N-bit lane, perform dest <- src1*src2 + src3\nFor src1 and src2, the factors to multiply may be taken as signed values from the low half of each lane, high half of each lane or the lane in full (picked in the same way for src1 and src2) − the addend and the result use the full lane.\nVariant: 16-bit, full-lane, saturating",
+   "operation": "",
+   "article": "List of discontinued x86 instructions",
+   "revision": 1393997677
+  },
+  {
+   "mnemonic": "VPMACSWD",
+   "text": "Vector Signed Integer Multiply-Add.\nFor each N-bit lane, perform dest <- src1*src2 + src3\nFor src1 and src2, the factors to multiply may be taken as signed values from the low half of each lane, high half of each lane or the lane in full (picked in the same way for src1 and src2) − the addend and the result use the full lane.\nVariant: 32-bit, low-half",
+   "operation": "",
+   "article": "List of discontinued x86 instructions",
+   "revision": 1393997677
+  },
+  {
+   "mnemonic": "VPMACSWW",
+   "text": "Vector Signed Integer Multiply-Add.\nFor each N-bit lane, perform dest <- src1*src2 + src3\nFor src1 and src2, the factors to multiply may be taken as signed values from the low half of each lane, high half of each lane or the lane in full (picked in the same way for src1 and src2) − the addend and the result use the full lane.\nVariant: 16-bit, full-lane",
+   "operation": "",
+   "article": "List of discontinued x86 instructions",
+   "revision": 1393997677
+  },
+  {
+   "mnemonic": "VPMADCSSWD",
+   "text": "Packed multiply, add and accumulate signed word to signed doubleword.\nFor each 32-bit lane, treat src1 and src2 as 2-component vectors of signed 16-bit values, then compute their dot-product, then add src3 as a 32-bit value.\nVariant: with saturation",
+   "operation": "",
+   "article": "List of discontinued x86 instructions",
+   "revision": 1393997677
+  },
+  {
+   "mnemonic": "VPMADCSWD",
+   "text": "Packed multiply, add and accumulate signed word to signed doubleword.\nFor each 32-bit lane, treat src1 and src2 as 2-component vectors of signed 16-bit values, then compute their dot-product, then add src3 as a 32-bit value.\nVariant: without saturation",
+   "operation": "",
+   "article": "List of discontinued x86 instructions",
+   "revision": 1393997677
+  },
+  {
+   "mnemonic": "VPPERM",
+   "text": "Packed Permute Bytes.\nFor VPPERM dst,src1,src2,src3, src2:src1 are considered a 32-element vector of bytes. For each byte-lane, the byte in src3 is used to index into this 32-byte vector and transform the element:\n* bits 4:0 is used to pick one of the 32 bytes.\n* bits 7:6 specify a transform to perform on the byte (0=keep, 1=bitreverse, 2=set-to-zero, 3=replicate-MSB)\n* bit 5, if set, inverts the result after the transform.",
+   "operation": "",
+   "article": "List of discontinued x86 instructions",
+   "revision": 1393997677
+  },
+  {
+   "mnemonic": "VPROTB",
+   "text": "Packed left-rotate.\nRotation amount is given in the last source argument. It may be provided as an immediate or a vector register − in the latter case, the rotation amount is provided on a per-lane basis.\nVariant: 8-bit lanes",
+   "operation": "",
+   "article": "List of discontinued x86 instructions",
+   "revision": 1393997677
+  },
+  {
+   "mnemonic": "VPROTD",
+   "text": "Packed left-rotate.\nRotation amount is given in the last source argument. It may be provided as an immediate or a vector register − in the latter case, the rotation amount is provided on a per-lane basis.\nVariant: 32-bit lanes",
+   "operation": "",
+   "article": "List of discontinued x86 instructions",
+   "revision": 1393997677
+  },
+  {
+   "mnemonic": "VPROTQ",
+   "text": "Packed left-rotate.\nRotation amount is given in the last source argument. It may be provided as an immediate or a vector register − in the latter case, the rotation amount is provided on a per-lane basis.\nVariant: 64-bit lanes",
+   "operation": "",
+   "article": "List of discontinued x86 instructions",
+   "revision": 1393997677
+  },
+  {
+   "mnemonic": "VPROTW",
+   "text": "Packed left-rotate.\nRotation amount is given in the last source argument. It may be provided as an immediate or a vector register − in the latter case, the rotation amount is provided on a per-lane basis.\nVariant: 16-bit lanes",
+   "operation": "",
+   "article": "List of discontinued x86 instructions",
+   "revision": 1393997677
+  },
+  {
+   "mnemonic": "VPSHAB",
+   "text": "Packed shift, with signed shift-amounts.\nShift-amount is provided on a per-vector-lane basis, and is taken from the bottom 8 bits of each lane of the last source argument. The shift-amount is considered signed − a positive value will cause left-shift, while a negative value causes right-shift.\nVariant: 8-bit, signed",
+   "operation": "",
+   "article": "List of discontinued x86 instructions",
+   "revision": 1393997677
+  },
+  {
+   "mnemonic": "VPSHAD",
+   "text": "Packed shift, with signed shift-amounts.\nShift-amount is provided on a per-vector-lane basis, and is taken from the bottom 8 bits of each lane of the last source argument. The shift-amount is considered signed − a positive value will cause left-shift, while a negative value causes right-shift.\nVariant: 32-bit, signed",
+   "operation": "",
+   "article": "List of discontinued x86 instructions",
+   "revision": 1393997677
+  },
+  {
+   "mnemonic": "VPSHAQ",
+   "text": "Packed shift, with signed shift-amounts.\nShift-amount is provided on a per-vector-lane basis, and is taken from the bottom 8 bits of each lane of the last source argument. The shift-amount is considered signed − a positive value will cause left-shift, while a negative value causes right-shift.\nVariant: 64-bit, signed",
+   "operation": "",
+   "article": "List of discontinued x86 instructions",
+   "revision": 1393997677
+  },
+  {
+   "mnemonic": "VPSHAW",
+   "text": "Packed shift, with signed shift-amounts.\nShift-amount is provided on a per-vector-lane basis, and is taken from the bottom 8 bits of each lane of the last source argument. The shift-amount is considered signed − a positive value will cause left-shift, while a negative value causes right-shift.\nVariant: 16-bit, signed",
+   "operation": "",
+   "article": "List of discontinued x86 instructions",
+   "revision": 1393997677
+  },
+  {
+   "mnemonic": "VPSHLB",
+   "text": "Packed shift, with signed shift-amounts.\nShift-amount is provided on a per-vector-lane basis, and is taken from the bottom 8 bits of each lane of the last source argument. The shift-amount is considered signed − a positive value will cause left-shift, while a negative value causes right-shift.\nVariant: 8-bit, unsigned",
+   "operation": "",
+   "article": "List of discontinued x86 instructions",
+   "revision": 1393997677
+  },
+  {
+   "mnemonic": "VPSHLD",
+   "text": "Packed shift, with signed shift-amounts.\nShift-amount is provided on a per-vector-lane basis, and is taken from the bottom 8 bits of each lane of the last source argument. The shift-amount is considered signed − a positive value will cause left-shift, while a negative value causes right-shift.\nVariant: 32-bit, unsigned",
+   "operation": "",
+   "article": "List of discontinued x86 instructions",
+   "revision": 1393997677
+  },
+  {
+   "mnemonic": "VPSHLQ",
+   "text": "Packed shift, with signed shift-amounts.\nShift-amount is provided on a per-vector-lane basis, and is taken from the bottom 8 bits of each lane of the last source argument. The shift-amount is considered signed − a positive value will cause left-shift, while a negative value causes right-shift.\nVariant: 64-bit, unsigned",
+   "operation": "",
+   "article": "List of discontinued x86 instructions",
+   "revision": 1393997677
+  },
+  {
+   "mnemonic": "VPSHLW",
+   "text": "Packed shift, with signed shift-amounts.\nShift-amount is provided on a per-vector-lane basis, and is taken from the bottom 8 bits of each lane of the last source argument. The shift-amount is considered signed − a positive value will cause left-shift, while a negative value causes right-shift.\nVariant: 16-bit, unsigned",
+   "operation": "",
+   "article": "List of discontinued x86 instructions",
+   "revision": 1393997677
+  },
+  {
+   "mnemonic": "XCRYPTCBC",
+   "text": "Encrypt/Decrypt data, using the AES cipher in various block modes (ECB, CBC, CFB, OFB and CTR, respectively). rCX contains the number of 16-byte blocks to encrypt/decrypt, rBX contains a pointer to an encryption key, ES:rAX a pointer to an initialization vector for block modes that need it, and ES:rDX a pointer to a control word.",
+   "operation": "",
+   "article": "List of x86 cryptographic instructions",
+   "revision": 1393985051
+  },
+  {
+   "mnemonic": "XCRYPTCFB",
+   "text": "Encrypt/Decrypt data, using the AES cipher in various block modes (ECB, CBC, CFB, OFB and CTR, respectively). rCX contains the number of 16-byte blocks to encrypt/decrypt, rBX contains a pointer to an encryption key, ES:rAX a pointer to an initialization vector for block modes that need it, and ES:rDX a pointer to a control word.",
+   "operation": "",
+   "article": "List of x86 cryptographic instructions",
+   "revision": 1393985051
+  },
+  {
+   "mnemonic": "XCRYPTCTR",
+   "text": "Encrypt/Decrypt data, using the AES cipher in various block modes (ECB, CBC, CFB, OFB and CTR, respectively). rCX contains the number of 16-byte blocks to encrypt/decrypt, rBX contains a pointer to an encryption key, ES:rAX a pointer to an initialization vector for block modes that need it, and ES:rDX a pointer to a control word.",
+   "operation": "",
+   "article": "List of x86 cryptographic instructions",
+   "revision": 1393985051
+  },
+  {
+   "mnemonic": "XCRYPTECB",
+   "text": "Encrypt/Decrypt data, using the AES cipher in various block modes (ECB, CBC, CFB, OFB and CTR, respectively). rCX contains the number of 16-byte blocks to encrypt/decrypt, rBX contains a pointer to an encryption key, ES:rAX a pointer to an initialization vector for block modes that need it, and ES:rDX a pointer to a control word.",
+   "operation": "",
+   "article": "List of x86 cryptographic instructions",
+   "revision": 1393985051
+  },
+  {
+   "mnemonic": "XCRYPTOFB",
+   "text": "Encrypt/Decrypt data, using the AES cipher in various block modes (ECB, CBC, CFB, OFB and CTR, respectively). rCX contains the number of 16-byte blocks to encrypt/decrypt, rBX contains a pointer to an encryption key, ES:rAX a pointer to an initialization vector for block modes that need it, and ES:rDX a pointer to a control word.",
+   "operation": "",
+   "article": "List of x86 cryptographic instructions",
+   "revision": 1393985051
+  },
+  {
+   "mnemonic": "XSHA1",
+   "text": "Compute a cryptographic hash (using the SHA-1 and SHA-256 functions, respectively). ES:rSI points to data to compute a hash for, ES:rDI points to a message digest and rCX specifies the number of bytes. rAX should be set to 0 at the start of a calculation.",
+   "operation": "",
+   "article": "List of x86 cryptographic instructions",
+   "revision": 1393985051
+  },
+  {
+   "mnemonic": "XSHA256",
+   "text": "Compute a cryptographic hash (using the SHA-1 and SHA-256 functions, respectively). ES:rSI points to data to compute a hash for, ES:rDI points to a message digest and rCX specifies the number of bytes. rAX should be set to 0 at the start of a calculation.",
+   "operation": "",
+   "article": "List of x86 cryptographic instructions",
+   "revision": 1393985051
+  },
+  {
+   "mnemonic": "XSTORE",
+   "text": "Store random bytes to ES:[rDI], and increment ES:rDI accordingly. XSTORE will store currently-available bytes, which may be from 0 to 8 bytes. REP XSTORE and REP XRNG2 will write the number of random bytes specified by rCX, waiting for the random number generator when needed. EDX specifies a \"quality factor\".",
+   "operation": "",
+   "article": "List of x86 cryptographic instructions",
+   "revision": 1393985051
+  }
+ ]
+}

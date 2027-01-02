@@ -22,6 +22,7 @@ import pytest
 
 from simdref.clang_docs import apply_clang_docs, apply_clang_operations, parse_clang_header
 from simdref.models import InstructionRecord, IntrinsicRecord
+from simdref.wikipedia_docs import apply_wikipedia_docs
 
 from simdref import ingest_sources as src
 from simdref.storage import derive_arm_arch
@@ -654,3 +655,27 @@ def test_clang_comment_gives_an_intrinsic_the_operation_the_guide_lacks():
     assert bare.doc_sections["Operation"] == "MEM[__A] := MEM[__A] + __B"
     assert "Clang header raointintrin.h" in bare.notes[0]
     assert guide.doc_sections["Operation"] == "guide" and not guide.notes
+
+
+def test_wikipedia_text_fills_only_rows_without_text():
+    def row(mnemonic, **kw):
+        return InstructionRecord(mnemonic=mnemonic, form=mnemonic, summary="", **kw)
+
+    xop, tbm, now, vendor = (
+        row("VPMACSSWD"),
+        row("BLCFILL"),
+        row("PFACC"),
+        row("REPE XSHA1", description={"Intrinsic x": "Clang text"}),
+    )
+    padlock = row("REP XCRYPTECB")  # the table names the instruction without the prefix
+    assert apply_wikipedia_docs([xop, tbm, now, vendor, padlock]) == 4
+    # The group cell of the XOP table and the qualifier of the row are both there.
+    assert "dest <- src1*src2 + src3" in xop.description["Description"]
+    assert xop.description["Description"].endswith("Variant: 32-bit, low-half, saturating")
+    assert tbm.description["Description"].endswith("\nFill from lowest clear bit")
+    assert tbm.description["Operation"] == "x & (x + 1)"
+    assert "CC-BY-SA-4.0" in now.description["Description"]
+    assert now.description["Operation"].startswith("dst[31:0] <- dst[31:0] + dst[63:32]\n")
+    assert now.pdf_refs[0]["url"].endswith("oldid=1393997677")
+    assert "oldid=1393997677" in now.description["Description"]  # the man page has no link row
+    assert vendor.description == {"Intrinsic x": "Clang text"} and not vendor.pdf_refs

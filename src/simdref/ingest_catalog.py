@@ -53,6 +53,7 @@ from simdref.perf import is_jcc
 from simdref.ptx import parse_ptx_instructions_payload, pick_spelling, stated_floors
 from simdref.riscv import parse_riscv_instruction_payload, parse_riscv_intrinsics_payload
 from simdref.urls import canonical_url
+from simdref.wikipedia_docs import apply_wikipedia_docs
 
 _UOPS_METADATA_KEYS = frozenset(
     {"category", "cpl", "extension", "iclass", "iform", "url", "url-ref"}
@@ -1951,6 +1952,8 @@ def build_catalog(
     emit(f"Added Clang descriptions to {filled} x86 instructions")
     filled = apply_clang_operations(intrinsics, clang_docs, CLANG_HEADERS_BLOB_URL)
     emit(f"Added Clang operations to {filled} x86 intrinsics")
+    filled = apply_wikipedia_docs(instructions)
+    emit(f"Added Wikipedia descriptions to {filled} x86 instructions")
 
     emit("Assembling final catalog")
     return Catalog(
@@ -1970,6 +1973,12 @@ def build_catalog(
             cuda_source,
             cuda_doc_source,
             clang_source,
+            SourceVersion(
+                source="wikipedia-x86",
+                version="CC-BY-SA-4.0, the revision is on each page",
+                fetched_at=now_iso(),
+                url="https://en.wikipedia.org/wiki/List_of_discontinued_x86_instructions",
+            ),
         ],
         generated_at=now_iso(),
     )
