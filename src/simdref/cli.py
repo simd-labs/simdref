@@ -737,7 +737,7 @@ def _find_instructions_fast(query: str):
             hit = _ptx_pick_spelling(
                 load_instructions_by_arch_from_db(conn, "ptx"),
                 mnemonic,
-                parts[1] if len(parts) > 1 else "",
+                " ".join(parts[1:]),
             )
             if hit is not None:
                 return [hit]

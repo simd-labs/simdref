@@ -1595,34 +1595,37 @@ def link_records(intrinsics: list[IntrinsicRecord], instructions: list[Instructi
                 # One rule for PTX refs: the concrete spelling resolves
                 # against the parsed qualifier sets of the PTX rows.
                 name = ref.get("name", "").strip()
-                row = pick_spelling(ptx_rows, name) if name else None
+                # The operands of a special register read, which the page shows.
+                form = ref.get("form", "")
+                spelled = f"{name} {form}".strip()
+                row = pick_spelling(ptx_rows, name, form) if name else None
                 if row is not None:
                     real = ptx_by_key.get(row.db_key, row)
                     if intrinsic.name not in real.linked_intrinsics:
                         real.linked_intrinsics.append(intrinsic.name)
-                    linked.append(real.title)
+                    linked.append(spelled if form else real.title)
                     ptx_matches.append(real)
                     resolved_refs.append(
                         dict(ref)
                         | {
                             "architecture": "ptx",
                             "name": name,
-                            "form": "",
+                            "form": form,
                             "xed": "",
                             "match_count": "1",
                             "resolution": "ptx-spelling",
                             "key": real.db_key,
-                            "display_key": real.title,
+                            "display_key": spelled if form else real.title,
                         }
                     )
                 elif name:
-                    linked.append(name)
+                    linked.append(spelled)
                     resolved_refs.append(
                         dict(ref)
                         | {
                             "architecture": "ptx",
                             "name": name,
-                            "form": "",
+                            "form": form,
                             "xed": "",
                             "match_count": "0",
                             "resolution": "unresolved",

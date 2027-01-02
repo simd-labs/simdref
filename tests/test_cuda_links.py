@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 
+from simdref import cli, queries
 from simdref.ingest_catalog import link_records
 from simdref.models import InstructionRecord, IntrinsicRecord
 from simdref.ptx import pick_spelling
@@ -80,6 +82,59 @@ def test_existing_floor_survives() -> None:
     assert row.metadata.get("min_sm_from") != "ptx-row"
 
 
+def _mov_row(mnemonic: str, form: str) -> InstructionRecord:
+    return InstructionRecord(
+        mnemonic=mnemonic,
+        form=form,
+        summary="",
+        architecture="ptx",
+        isa=["PTX"],
+        metadata={"qualifiers": json.dumps({"type": [".u32", ".pred"]})},
+        description={"Syntax": f"{mnemonic if '.' in mnemonic else 'mov.type'}  {form};"},
+        source="ptx-isa",
+    )
+
+
+def _mov_rows() -> list[InstructionRecord]:
+    return [
+        _mov_row("mov", "d, a"),
+        _mov_row("mov", "d, sreg"),
+        _mov_row("mov.u32", "d, fname"),
+    ]
+
+
+def test_special_register_read_links_to_the_sreg_template() -> None:
+    row = _cuda_row([])
+    row.instruction_refs = [{"name": "mov.u32", "form": "d, %tid.x", "architecture": "ptx"}]
+    link_records([row], _mov_rows())
+    assert row.instructions == ["mov.u32 d, %tid.x"]
+    assert row.instruction_refs[0]["key"] == "ptx:mov d, sreg"
+    assert row.instruction_refs[0]["display_key"] == "mov.u32 d, %tid.x"
+
+
+def test_mov_source_operand_picks_the_template() -> None:
+    rows = _mov_rows()
+    for operands, form in (
+        ("%r1, %tid.x;", "d, sreg"),
+        ("%r1, %pm3_64", "d, sreg"),
+        ("%r1, %r2; // c", "d, a"),
+        ("%r1, 5", "d, a"),
+        ("d, WARP_SZ", "d, a"),
+        ("", "d, a"),
+        ("%r1, myfunc", "d, fname"),
+    ):
+        assert pick_spelling(rows, "mov.u32", operands).form == form, operands
+
+
+def test_isa_query_passes_the_whole_operand_text(monkeypatch) -> None:
+    monkeypatch.setattr(cli, "ensure_runtime", lambda: None)
+    monkeypatch.setattr(cli, "open_db", lambda: contextlib.nullcontext())
+    monkeypatch.setattr(cli, "load_instruction_from_db", lambda conn, query: None)
+    monkeypatch.setattr(cli, "load_instructions_by_arch_from_db", lambda conn, arch: _mov_rows())
+    hits = cli._find_instructions_fast("mov.u32 %r1, %tid.x;")
+    assert [hit.form for hit in hits] == ["d, sreg"]
+
+
 def test_scoped_qualifier_in_braces_resolves() -> None:
     row = InstructionRecord(
         mnemonic="zqp",
@@ -93,3 +148,11 @@ def test_scoped_qualifier_in_braces_resolves() -> None:
     )
     for spelling in ("zqp.shared", "zqp.shared::cta", "zqp.shared::cluster"):
         assert pick_spelling([row], spelling) is not None, spelling
+
+
+def test_several_reads_of_one_instruction_list_it_once(monkeypatch) -> None:
+    ptx = _mov_row("mov", "d, sreg")
+    row = _cuda_row([])
+    row.instruction_refs = [{"name": "mov.u32", "key": ptx.db_key}] * 2
+    monkeypatch.setattr(queries, "load_instruction_from_db", lambda conn, key: ptx)
+    assert queries.linked_instruction_records(None, row, conn=object()) == [ptx]

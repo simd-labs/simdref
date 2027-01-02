@@ -27,22 +27,22 @@ def I1RT : RegTyInfo<"pred">;
 foreach sync = [false, true] in {
   foreach mode = ["idx", "bfly"] in {
     defvar Intr = !cast<Intrinsic>("int_nvvm_shfl_" # !if(sync, "sync_", "") # mode # "_i32");
-    def : Inst<"shfl." # !if(sync, "sync.", "") # mode # ".b32", [Intr]>;
+    def : BasicNVPTXInst<(outs), (ins), "shfl." # !if(sync, "sync.", "") # mode # ".b32", [Intr]>;
   }
 }
 
 multiclass VOTE<string mode, RegTyInfo t, Intrinsic op> {
-  def : Inst<"vote." # mode # "." # t.PtxType, [(op i1:$pred)]>;
+  def : BasicNVPTXInst<(outs), (ins), "vote." # mode # "." # t.PtxType, [(op i1:$pred)]>;
 }
 defm VOTE_ALL : VOTE<"all", I1RT, int_nvvm_vote_all>;
 
 multiclass SYNC<string mode, Intrinsic op> {
-  def : Inst<"barrier.sync." # mode, [op]>;
+  def : BasicNVPTXInst<(outs), (ins), "barrier.sync." # mode, [op]>;
 }
 defm SYNC_ALL : SYNC<"all", int_nvvm_barrier_cta_sync_all>;
 
 class WRAP<string variant, Intrinsic intr>
-  : Inst<"wrap." # variant, [intr]>;
+  : BasicNVPTXInst<(outs), (ins), "wrap." # variant, [intr]>;
 def wrapped : WRAP<"go", int_nvvm_wrapped>;
 """
 
@@ -76,6 +76,19 @@ class TestRecordExpansion:
         tool = _load_tool()
         table, _ = tool.td_record_links(TD_SNIPPET)
         assert table["int_nvvm_wrapped"] == {"wrap.go"}
+
+
+def test_only_the_asm_string_names_an_opcode():
+    td = r"""
+class ZQ<string variant, Intrinsic i> : BasicNVPTXInst<(outs), (ins), "zq.all." # variant, [i]>;
+def one : ZQ<"arrive.relaxed", int_nvvm_zq_bar>;
+def two : NVPTXInst<(outs), (ins), "mov.pred\t$d, %is_zq;", [int_nvvm_zq_pred]>;
+"""
+    table, _ = _load_tool().td_record_links(td)
+    assert table == {
+        "int_nvvm_zq_bar": {"zq.all.arrive.relaxed"},
+        "int_nvvm_zq_pred": {"mov.pred d, %is_zq"},
+    }
 
 
 class TestBuiltinMapping:

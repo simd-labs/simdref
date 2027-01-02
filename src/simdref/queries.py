@@ -60,7 +60,8 @@ def linked_instruction_records(
     ]
     if conn is not None:
         linked: list[InstructionRecord] = []
-        keys = ref_keys or intrinsic.instructions
+        # Several special register reads name one instruction.
+        keys = list(dict.fromkeys(ref_keys or intrinsic.instructions))
         for instruction_key in keys:
             instruction = cache.get(instruction_key) if cache is not None else None
             if instruction is None:
