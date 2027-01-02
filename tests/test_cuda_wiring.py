@@ -103,3 +103,20 @@ class CliLookupTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_doc_sections_hold_readable_math() -> None:
+    from simdref.cuda import apply_cuda_docs
+    from simdref.models import IntrinsicRecord
+
+    row = IntrinsicRecord(
+        name="__zq",
+        signature="float __zq(float x)",
+        description="",
+        header="h",
+        architecture="cuda",
+        isa=["CUDA"],
+    )
+    docs = {"math": {"__zq": {"description": "Returns \\( x \\times 2 \\).", "page": "https://x/"}}}
+    apply_cuda_docs([row], {}, docs)
+    assert row.doc_sections["Description"] == "Returns x × 2."

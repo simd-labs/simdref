@@ -255,6 +255,13 @@ def tex_to_text(text: str, unknown: list[str] | None = None, in_math: bool = Fal
             if j < n and text[j] in "()":
                 in_math = text[j] == "("
                 i = j + 1
+                # The spaces inside the delimiters are not part of the text.
+                if in_math:
+                    while i < n and text[i] == " ":
+                        i += 1
+                else:
+                    while out and out[-1] == " ":
+                        out.pop()
                 continue
             out.append(text[i : j + 1])
             if unknown is not None:
