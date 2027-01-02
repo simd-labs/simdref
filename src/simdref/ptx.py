@@ -1131,6 +1131,12 @@ def _qualifier_map(record: InstructionRecord) -> dict[str, set[str]]:
         if not isinstance(tokens, list):
             continue
         values = {str(item).strip().lstrip(".").casefold() for item in tokens if str(item).strip()}
+        # ".shared{::cta, ::cluster}" also names shared and each scoped form.
+        for value in list(values):
+            base, brace, rest = value.partition("{")
+            if brace:
+                values.add(base)
+                values.update(base + item.strip() for item in rest.rstrip("}").split(","))
         if values:
             out[str(name).casefold()] = values
     return out

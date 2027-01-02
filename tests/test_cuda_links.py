@@ -6,6 +6,7 @@ import json
 
 from simdref.ingest_catalog import link_records
 from simdref.models import InstructionRecord, IntrinsicRecord
+from simdref.ptx import pick_spelling
 
 
 def _ptx_row() -> InstructionRecord:
@@ -77,3 +78,18 @@ def test_existing_floor_survives() -> None:
     link_records([row], [_ptx_row()])
     assert row.metadata["min_sm"] == "sm_90"
     assert row.metadata.get("min_sm_from") != "ptx-row"
+
+
+def test_scoped_qualifier_in_braces_resolves() -> None:
+    row = InstructionRecord(
+        mnemonic="zqp",
+        form="p, a",
+        summary="",
+        architecture="ptx",
+        isa=["PTX"],
+        metadata={"qualifiers": json.dumps({"space": [".shared{::cta, ::cluster}"]})},
+        description={"Syntax": "zqp.space  p, a;"},
+        source="ptx-isa",
+    )
+    for spelling in ("zqp.shared", "zqp.shared::cta", "zqp.shared::cluster"):
+        assert pick_spelling([row], spelling) is not None, spelling
