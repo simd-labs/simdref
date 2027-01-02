@@ -616,7 +616,8 @@ static __inline__ void __DEFAULT_FN_ATTRS _aadd_i32(int *__A, int __B) {
 
 def test_clang_comment_fills_the_row_of_its_size():
     rows = [
-        InstructionRecord(mnemonic="AADD", form=f"AADD (M{w}, R{w})", summary="") for w in (32, 64)
+        InstructionRecord(mnemonic="AADD", form=f"AADD (M{w}, R{w})", summary="Aadd operands.")
+        for w in (32, 64)
     ]
     docs = parse_clang_header("raointintrin.h", _CLANG_HEADER)
     assert apply_clang_docs(rows, docs, "https://x/") == 1
@@ -628,6 +629,8 @@ def test_clang_comment_fills_the_row_of_its_size():
     assert rows[0].description["Operation of _aadd_i32"] == "MEM[__A] := MEM[__A] + __B"
     assert rows[0].pdf_refs[0]["url"] == "https://x/raointintrin.h#L1"
     assert not rows[1].description
+    assert rows[0].summary == "Atomically add __B to memory."
+    assert rows[1].summary == "Aadd operands."
     with pytest.raises(ValueError):
         parse_clang_header("empty.h", "int x;")
 

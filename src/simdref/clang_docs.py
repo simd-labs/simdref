@@ -163,6 +163,10 @@ def apply_clang_docs(instructions: list[InstructionRecord], docs: list[ClangDoc]
                     "url": f"{url}{doc.header}#L{doc.line}",
                 }
             )
+        # A summary built from the operand list says less than the comment does.
+        if record.summary.endswith(" operands."):
+            first = found[0].text.partition("\n")[0].partition(". ")[0]
+            record.summary = f"{first.rstrip('.')}."
         filled += 1
     return filled
 
