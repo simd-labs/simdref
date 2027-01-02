@@ -1215,6 +1215,28 @@ def _line_urls(record: InstructionRecord, syntax: str) -> list[str]:
     return urls
 
 
+# PTX special registers, without component, index and width suffixes.
+_SPECIAL_REGISTERS = frozenset(
+    "tid ntid laneid warpid nwarpid ctaid nctaid smid nsmid gridid clusterid nclusterid "
+    "cluster_ctaid cluster_nctaid cluster_ctarank cluster_nctarank is_explicit_cluster "
+    "lanemask_eq lanemask_le lanemask_lt lanemask_ge lanemask_gt clock clock_hi pm envreg "
+    "globaltimer globaltimer_lo globaltimer_hi reserved_smem_offset reserved_smem_offset_begin "
+    "reserved_smem_offset_end reserved_smem_offset_cap total_smem_size aggr_smem_size "
+    "dynamic_smem_size current_graph_exec".split()
+)
+
+
+def _mov_source_operand(operands: str) -> str:
+    """The template operand that the source of a mov line takes: "sreg",
+    "a" (register or constant), or "" for a symbol or an address."""
+    parts = split_operands(operands.split("//")[0])
+    source = parts[-1].strip(" ;") if parts else ""
+    if source.startswith("%"):
+        name = source[1:].split(".")[0].removesuffix("_64").rstrip("0123456789").rstrip("_")
+        return "sreg" if name in _SPECIAL_REGISTERS else "a"
+    return "a" if not source or source == "WARP_SZ" or source[0] in "-0123456789" else ""
+
+
 def pick_spelling(
     rows: list[InstructionRecord], spelling: str, operands: str = ""
 ) -> InstructionRecord | None:
@@ -1225,13 +1247,16 @@ def pick_spelling(
     token of one of the line's qualifier sets; the line's required literals
     must appear among the parts. The most specific line wins: the most parts
     matched as literals, then the most required literals, then the closest
-    operand count. The returned record carries the matched line's section
-    url. The LSP and the `isa` CLI both resolve through this one function.
+    operand count. A mov line takes the template of its source operand first.
+    The returned record carries the matched line's section url. The LSP and
+    the `isa` CLI both resolve through this one function.
     """
     parts = [part for part in spelling.strip().casefold().split(".") if part]
     if not parts:
         return None
     line_count = _operand_count(operands)
+    # The templates of mov differ only in the kind of the source operand.
+    source = _mov_source_operand(operands) if parts[0] == "mov" else ""
     best: tuple | None = None
     chosen: tuple[InstructionRecord, str] | None = None
     for row in rows:
@@ -1249,6 +1274,7 @@ def pick_spelling(
             if not all(_part_accepted(part, accepted) for part in parts):
                 continue
             rank = (
+                bool(source) and row.form.split()[-1:] != [source],
                 -sum(1 for part in parts if part in literals),
                 -len(required),
                 abs(_operand_count(row.form) - line_count),

@@ -382,11 +382,11 @@ def append_linked_ptx_docs(rows: list[IntrinsicRecord], instructions: list[Any])
     One entry per PTX page. Instruction order first, then document
     order. A row with no linked instruction keeps no PTX entry.
     """
-    by_name = {item.mnemonic: item for item in instructions if item.architecture == "ptx"}
+    by_key = {item.db_key: item for item in instructions if item.architecture == "ptx"}
     for row in rows:
         for ref in row.instruction_refs:
-            target = str(ref.get("name") or "") if isinstance(ref, dict) else str(ref or "")
-            linked = by_name.get(target)
+            # The resolved key: a mnemonic such as mov.u32 names another row.
+            linked = by_key.get(str(ref.get("key") or ""))
             if linked is None:
                 continue
             for doc_entry in linked.doc_sources:

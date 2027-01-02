@@ -502,7 +502,7 @@ def td_tokens(text: str) -> list[tuple[str, str]]:
             out = ""
             while j < n and text[j] != '"':
                 if text[j] == "\\" and j + 1 < n:
-                    out += text[j + 1]
+                    out += {"t": "\t", "n": "\n"}.get(text[j + 1], text[j + 1])
                     j += 2
                     continue
                 out += text[j]
@@ -1104,10 +1104,18 @@ def _name_of(value) -> str:
     return str(value)
 
 
+# Position of the asmstr parameter in the NVPTX instruction classes.
+_ASM_ARG = {"NVPTXInst": 2, "BasicNVPTXInst": 2, "BasicFlagsNVPTXInst": 3}
+
+
 def _instantiate(clsname, argnodes, env, classes, defs, records, rec, prefix):
     argvals = [_eval(a, env, classes, defs, rec) for a in argnodes]
     if rec is not None:
         rec["values"].extend(argvals)
+        # The outermost class has the string as the record writes it.
+        pos = _ASM_ARG.get(clsname)
+        if pos is not None and len(argvals) > pos:
+            rec.setdefault("asm", argvals[pos])
     entry = classes.get(clsname)
     if entry is None:
         return
@@ -1160,6 +1168,15 @@ def _asm_opcode(text: str) -> str | None:
     return out if _looks_like_ptx_opcode(out) else None
 
 
+def _register_source(asm: str) -> str:
+    """The source operand of a special register or constant move, else ""."""
+    words = asm.replace(";", " ").split()
+    if len(words) != 3 or not words[0].startswith("mov."):
+        return ""
+    source = words[2]
+    return source if source == "WARP_SZ" or source[:1] == "%" else ""
+
+
 def td_record_links(text: str) -> tuple[dict[str, set[str]], int]:
     """Expand one .td document set into (int_nvvm_* -> PTX opcodes, records)."""
     records: list[dict] = []
@@ -1175,9 +1192,12 @@ def td_record_links(text: str) -> tuple[dict[str, set[str]], int]:
         intrinsics = {n for n in names if n.startswith("int_nvvm_")} | {
             s for s in strings if s.startswith("int_nvvm_")
         }
-        asm = {op for s in strings if (op := _asm_opcode(s))}
+        asm = record.get("asm")
+        op = _asm_opcode(asm) if isinstance(asm, str) else None
+        if op and (source := _register_source(asm)):
+            op = f"{op} d, {source}"
         for name in intrinsics:
-            table.setdefault(name, set()).update(asm)
+            table.setdefault(name, set()).update([op] if op else [])
     return table, len(records)
 
 
@@ -1455,40 +1475,6 @@ def min_floors(
     return min_sm, min_ptx
 
 
-DIM_SUFFIXES = ("_x", "_y", "_z", "_w")
-
-
-def special_register_tokens(builtin_names: set[str]) -> set[str]:
-    """PTX special register tokens from the ``__nvvm_read_ptx_sreg_*`` defs."""
-    out: set[str] = set()
-    for nm in builtin_names:
-        if not nm.startswith("__nvvm_read_ptx_sreg_"):
-            continue
-        tok = nm[len("__nvvm_read_ptx_sreg_") :]
-        for suf in DIM_SUFFIXES:
-            if tok.endswith(suf):
-                tok = tok[: -len(suf)]
-                break
-        if tok:
-            out.add(tok)
-    return out
-
-
-def drop_special_register_refs(
-    instructions: list[str], sreg_tokens: set[str]
-) -> tuple[list[str], list[str]]:
-    """Split refs into (kept, dropped). A special register read is no
-    instruction. Its first dot token names the register."""
-    kept: list[str] = []
-    dropped: list[str] = []
-    for op in instructions:
-        if op.split(".")[0] in sreg_tokens:
-            dropped.append(op)
-        else:
-            kept.append(op)
-    return kept, dropped
-
-
 # ----------------------------------------------------------------
 # Main
 # ----------------------------------------------------------------
@@ -1580,9 +1566,7 @@ def main() -> None:
 
     # Feature floors and special register tokens from BuiltinsNVPTX.td
     builtin_floors = builtin_feature_floors(td_texts["BuiltinsNVPTX.td"])
-    sreg_tokens = special_register_tokens(parse_builtins_nvptx(td_texts["BuiltinsNVPTX.td"]))
     print(f"  Builtin feature floors: {len(builtin_floors)}")
-    print(f"  Special register tokens: {len(sreg_tokens)}")
 
     # Classify
     print("\nClassifying intrinsics...")
@@ -1620,7 +1604,7 @@ def main() -> None:
             "category": "",
             "subcategory": "",
             "instructions": ptx_ops,
-            "instruction_refs": [{"name": op, "form": "", "architecture": "ptx"} for op in ptx_ops],
+            "instruction_refs": [],
             "calls": intr.get("calls", []),
             "arch_guard": "",
             "min_sm": "",
@@ -1642,9 +1626,6 @@ def main() -> None:
             for op in rec["instructions"]:
                 if op not in existing["instructions"]:
                     existing["instructions"].append(op)
-                    existing["instruction_refs"].append(
-                        {"name": op, "form": "", "architecture": "ptx"}
-                    )
             for call in rec["calls"]:
                 if call not in existing["calls"]:
                     existing["calls"].append(call)
@@ -1655,8 +1636,6 @@ def main() -> None:
 
     # Guards, floors and special register refs per row
     calls_by_name = {r["name"]: r["calls"] for r in unique}
-    dropped_refs: set[str] = set()
-    dropped_rows = 0
     guarded_rows = 0
     floored_rows = 0
     for r in unique:
@@ -1672,12 +1651,10 @@ def main() -> None:
         # The design doc stores the two floors in row metadata.
         r["metadata"]["min_sm"] = r["min_sm"]
         r["metadata"]["min_ptx"] = r["min_ptx"]
-        kept, dropped = drop_special_register_refs(r["instructions"], sreg_tokens)
-        r["instructions"] = kept
-        r["instruction_refs"] = [{"name": op, "form": "", "architecture": "ptx"} for op in kept]
-        if dropped:
-            dropped_rows += 1
-            dropped_refs.update(dropped)
+        r["instruction_refs"] = [
+            {"name": name, "form": form, "architecture": "ptx"}
+            for name, _, form in (op.partition(" ") for op in r["instructions"])
+        ]
         if r["arch_guard"]:
             guarded_rows += 1
         if r["min_sm"]:
@@ -1701,8 +1678,6 @@ def main() -> None:
             "builtin_floors": len(builtin_floors),
             "guarded_rows": guarded_rows,
             "floored_rows": floored_rows,
-            "dropped_special_register_refs": sorted(dropped_refs),
-            "dropped_special_register_ref_rows": dropped_rows,
         },
     }
 
@@ -1732,10 +1707,7 @@ def main() -> None:
     print(f"Rows with min_sm: {floored_rows}")
     print(f"Rows with min_ptx: {sum(1 for r in unique if r['min_ptx'])}")
     kept_refs = sum(len(r["instructions"]) for r in unique)
-    print(
-        f"Refs kept: {kept_refs}, dropped special-register refs: "
-        f"{len(dropped_refs)} in {dropped_rows} rows"
-    )
+    print(f"PTX refs: {kept_refs}")
 
 
 if __name__ == "__main__":

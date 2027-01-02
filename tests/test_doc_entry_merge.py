@@ -64,7 +64,13 @@ def test_linked_instructions_keep_their_own_sections() -> None:
     active = _instruction("activemask", "activemask-section", ["activemask.b32 d;"])
     vote = _instruction("vote.ballot", "vote-section", ["vote.ballot.b32 d, {!}a;"])
     before = json.dumps([r.doc_sources for r in (active, vote)], sort_keys=True)
-    row = _row([{"name": "activemask"}, {"name": "vote.ballot"}])
+    # The resolved key picks the row: the spelling is not a mnemonic.
+    row = _row(
+        [
+            {"name": "activemask.b32", "key": active.db_key},
+            {"name": "vote.ballot.b32", "key": vote.db_key},
+        ]
+    )
     append_linked_ptx_docs([row], [active, vote])
     after = json.dumps([r.doc_sources for r in (active, vote)], sort_keys=True)
     assert after == before

@@ -120,31 +120,6 @@ class TestMinFloors:
         assert tool.min_floors([], {}, self.FLOORS, "700") == ("sm_70", "")
 
 
-class TestSpecialRegisters:
-    SREG_BUILTINS = {
-        "__nvvm_read_ptx_sreg_zbble_x",
-        "__nvvm_read_ptx_sreg_zbble_y",
-        "__nvvm_read_ptx_sreg_gnarl",
-        "__nvvm_read_ptx_sreg_qux_w",
-        "__nvvm_unrelated_thing",
-    }
-
-    def test_tokens_from_def_names(self):
-        tool = _load_tool()
-        tokens = tool.special_register_tokens(self.SREG_BUILTINS)
-        # The _x/_y/_w dimension suffixes drop. The plain name stays.
-        assert tokens == {"zbble", "gnarl", "qux"}
-
-    def test_drop_sreg_refs_keeps_real_instruction(self):
-        tool = _load_tool()
-        tokens = tool.special_register_tokens(self.SREG_BUILTINS)
-        kept, dropped = tool.drop_special_register_refs(
-            ["zbble.thing.b32", "shfl.sync.idx.b32", "gnarl", "qux.7"], tokens
-        )
-        assert kept == ["shfl.sync.idx.b32"]
-        assert sorted(dropped) == ["gnarl", "qux.7", "zbble.thing.b32"]
-
-
 def test_inline_asm_names_its_ptx_opcodes():
     tool = _load_tool()
     body = '__asm__("zq.sys.add.f32 {%0}, [%1];\\n\\t@p zq.wrap.b32 %0;" : "=f"(r) : "l"(p));'
